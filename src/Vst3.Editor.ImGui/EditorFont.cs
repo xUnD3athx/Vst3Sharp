@@ -45,7 +45,10 @@ public static class EditorFont
     /// <summary>Face index inside a .ttc collection; 0 for single-face fonts.</summary>
     public static int FaceIndex { get; set; }
 
-    /// <summary>Font size in pixels. The default panel and editor views scale from this size.</summary>
+    /// <summary>
+    /// Font size in logical (device-independent) pixels. The atlas is baked at this size times
+    /// the editor's DPI/zoom factor and rebuilt when that factor changes.
+    /// </summary>
     public static float PixelSize { get; set; } = DefaultPixelSize;
 
     public static EditorGlyphRange GlyphRange { get; set; } = EditorGlyphRange.Default;
@@ -79,10 +82,10 @@ public static class EditorFont
         UseBundledFont = true;
     }
 
-    internal static unsafe bool TryAdd(ImFontAtlasPtr fonts)
+    internal static unsafe bool TryAdd(ImFontAtlasPtr fonts, float scale = 1.0f)
     {
         EditorGlyphRange range = ResolveGlyphRange();
-        float size = NormalizeSize(PixelSize);
+        float size = ScaledSize(scale);
         IntPtr ranges = SelectRanges(fonts, range);
 
         string? configured = ResolveConfiguredPath();
@@ -160,6 +163,13 @@ public static class EditorFont
                Enum.TryParse(name, ignoreCase: true, out EditorGlyphRange range)
             ? range
             : GlyphRange;
+    }
+
+    /// <summary>Atlas pixel size for a content scale, kept in a range stb_truetype can bake.</summary>
+    private static float ScaledSize(float scale)
+    {
+        float factor = scale >= 0.25f && scale <= 4.0f ? scale : 1.0f;
+        return Math.Clamp(NormalizeSize(PixelSize) * factor, 8.0f, 256.0f);
     }
 
     private static float NormalizeSize(float size) =>

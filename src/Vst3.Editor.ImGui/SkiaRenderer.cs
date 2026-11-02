@@ -20,14 +20,14 @@ internal sealed unsafe class SkiaRenderer : IDisposable
     private int _width;
     private int _height;
 
-    public SkiaRenderer(int width, int height, ImFontAtlasPtr fonts)
+    public SkiaRenderer(int width, int height, ImFontAtlasPtr fonts, float scale = 1.0f)
     {
         _width = width;
         _height = height;
         _bitmap = new SKBitmap(CreateInfo(width, height));
         _canvas = new SKCanvas(_bitmap);
 
-        if (fonts.Fonts.Size == 0 && !EditorFont.TryAdd(fonts))
+        if (fonts.Fonts.Size == 0 && !EditorFont.TryAdd(fonts, scale))
             fonts.AddFontDefault();
 
         fonts.GetTexDataAsRGBA32(out IntPtr pixels, out int atlasWidth, out int atlasHeight, out _);

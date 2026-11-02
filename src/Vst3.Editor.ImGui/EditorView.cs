@@ -9,8 +9,10 @@ public abstract class EditorView
 
     public UiInput Input { get; } = new();
 
+    /// <summary>Logical (device-independent) width; the framework applies the DPI/zoom factor.</summary>
     public int Width { get; private set; }
 
+    /// <summary>Logical (device-independent) height.</summary>
     public int Height { get; private set; }
 
     protected ParameterCollection Parameters => Context.Parameters;

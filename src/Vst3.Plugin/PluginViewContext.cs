@@ -12,8 +12,10 @@ public sealed class PluginViewContext
 
     public required Action<uint> EndEdit { get; init; }
 
+    /// <summary>Default editor size in logical (device-independent) pixels.</summary>
     public int Width { get; init; } = 520;
 
+    /// <summary>Default editor size in logical (device-independent) pixels.</summary>
     public int Height { get; init; } = 320;
 }
 

@@ -287,6 +287,24 @@ public sealed class MyEditor : EditorView
 | `OnFocusChanged` | `virtual void OnFocusChanged(bool focused)` |
 | `OnResize` | `virtual void OnResize(int width, int height)` |
 
+### DPI and content scaling
+
+The view implements `IPlugViewContentScaleSupport`: a host may call `setContentScaleFactor` right before or after attaching, and again when the window moves to a monitor with a different scale. The plugin replies `kResultTrue`, reports the scaled size from `getSize`, and asks for the new window size through `IPlugFrame::resizeView`; when the host never calls it, the factor comes from `GetDpiForWindow` (Windows 10 1607+; older systems fall back to the device caps value).
+
+Everything the editor sees is in **logical units** (device-independent pixels):
+
+| Surface | Unit |
+| --- | --- |
+| `EditorView.Width` / `Height`, `OnResize` | logical |
+| `UiPointerEvent`, `UiWheelEvent`, `UiInput` positions | logical |
+| `UiCanvas` arguments, `Width` / `Height`, `MeasureText` | logical |
+| `UiCanvas.Text(size)` | logical; 0 uses the current font size |
+| `EditorFont.PixelSize` | logical; the atlas is baked at `PixelSize × scale` |
+
+One layout therefore renders correctly at 100 %, 150 %, 200 %, or a host zoom factor. The framework maps logical units to physical pixels and rebuilds the font atlas when the factor changes, so text is re-rasterised instead of stretched. `UiCanvas.Scale` exposes the factor for the rare cases that need it; sizes exchanged with the host (`getSize`, `onSize`) stay physical pixels.
+
+For offline snapshots, the `VST3SHARP_EDITOR_SCALE` environment variable forces the factor and skips the DPI query (for example `1.5`).
+
 ### EditorFont
 
 The editor uses the bundled **Noto Sans** (`Fonts/NotoSans-Regular.ttf`) by default; CJK ranges also merge the bundled **Noto Sans SC** subset (`Fonts/NotoSansSC-Regular.ttf`). Both are SIL OFL 1.1 and may ship with the plugin. To pick another file, size, or range, configure it before the first editor opens:
@@ -307,7 +325,7 @@ static GainPlugin()
 | --- | --- |
 | `UseFile(path, pixelSize = 16, glyphRange = Default, faceIndex = 0)` | Selects a font file and sets size, glyph range, and TTC face index |
 | `FilePath` | Font path; relative paths resolve against the plugin module directory; empty uses the bundled fonts |
-| `PixelSize` | Base size in pixels; defaults to 16 |
+| `PixelSize` | Base size in logical pixels; the atlas is baked at `PixelSize × content scale`; defaults to 16 |
 | `GlyphRange` | `EditorGlyphRange`: `Default`, `Latin`, `Greek`, `Cyrillic`, `ChineseSimplified`, `ChineseFull`, `Japanese`, `Korean`, `Thai`, `Vietnamese` |
 | `FaceIndex` | Face index inside a TTC collection; 0 for single-face files |
 | `UseBundledFont` | Whether to use the bundled fonts when `FilePath` is unset; defaults to `true`; set `false` for ImGui's built-in bitmap font |
@@ -322,11 +340,12 @@ static GainPlugin()
 
 ### UiCanvas
 
-Valid only inside `OnRender`; coordinates are view-local physical pixels.
+Valid only inside `OnRender`; coordinates and sizes are logical (device-independent) units, converted to physical pixels with the current DPI/zoom factor.
 
 | Method | Signature |
 | --- | --- |
-| `Width` / `Height` | `float` |
+| `Width` / `Height` | `float`, logical units |
+| `Scale` | `float`; physical pixels per logical unit |
 | `Rect` | `Rect(x, y, width, height, UiColor)` |
 | `RoundRect` | `RoundRect(x, y, width, height, radius, UiColor)` |
 | `RectOutline` | `RectOutline(x, y, width, height, UiColor, thickness = 1, radius = 0)` |

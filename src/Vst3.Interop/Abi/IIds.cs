@@ -14,6 +14,8 @@ public static class IIds
     public static readonly Guid IAudioProcessor = new("42043F99-B7DA-453C-A569-E79D9AAEC33D");
     public static readonly Guid IEditController = new("DCD7BBE3-7742-448D-A874-AACC979C759E");
     public static readonly Guid IPlugView = new("5BC32507-D060-49EA-A615-1B522B755B29");
+    public static readonly Guid IPlugViewContentScaleSupport = new("65ED9690-8AC4-4525-8AAD-EF7A72EA703F");
+    public static readonly Guid IPlugFrame = new("367FAF01-AFA9-4693-8D4D-A2A0ED0882A3");
     public static readonly Guid IBStream = new("C3BF6EA2-3099-4752-9B6B-F9901EE33E9B");
     public static readonly Guid IComponentHandler = new("93A0BEA3-0BD0-45DB-8E89-0B0CC1E46AC6");
     public static readonly Guid IEventList = new("3A2C4214-3463-49FE-B2C4-F397B9695A44");

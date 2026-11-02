@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -14,8 +15,14 @@ internal unsafe sealed class ImGuiPlugView : ComObject
 {
     private const int VtableSlots = 15;
     private const int TimerId = 1;
+    private const float MinScale = 0.25f;
+    private const float MaxScale = 8.0f;
+
+    /// <summary>Debug override for snapshots: forces the DPI factor before the host reports one.</summary>
+    private static readonly float s_forcedScale = ReadForcedScale();
 
     private static nint* s_vtable;
+    private static nint* s_scaleVTable;
     private static bool s_classRegistered;
     private static nint s_className;
     private static nint s_windowTitle;
@@ -23,6 +30,10 @@ internal unsafe sealed class ImGuiPlugView : ComObject
 
     private readonly PluginViewContext _context;
     private readonly EditorView _editorView;
+    private readonly int _logicalWidth;
+    private readonly int _logicalHeight;
+    private float _scale;
+    private float _hostScale;
     private int _width;
     private int _height;
     private nint _hwnd;
@@ -58,15 +69,27 @@ internal unsafe sealed class ImGuiPlugView : ComObject
             (nint)(delegate* unmanaged[Stdcall]<void*, int>)&CanResize,
             (nint)(delegate* unmanaged[Stdcall]<void*, ViewRect*, int>)&CheckSizeConstraint,
         });
+
+        // IPlugViewContentScaleSupport is a separate view: hosts reach it with queryInterface.
+        s_scaleVTable = BuildVtable(new nint[]
+        {
+            (nint)(delegate* unmanaged[Stdcall]<void*, Guid*, void**, int>)&QueryInterface,
+            (nint)(delegate* unmanaged[Stdcall]<void*, uint>)&AddRef,
+            (nint)(delegate* unmanaged[Stdcall]<void*, uint>)&Release,
+            (nint)(delegate* unmanaged[Stdcall]<void*, float, int>)&SetContentScaleFactor,
+        });
     }
 
     private ImGuiPlugView(PluginViewContext context, EditorView editorView)
     {
         _context = context;
         _editorView = editorView;
-        _width = context.Width;
-        _height = context.Height;
-        Initialize(new nint[] { (nint)s_vtable });
+        _logicalWidth = Math.Max(1, context.Width);
+        _logicalHeight = Math.Max(1, context.Height);
+        _scale = s_forcedScale > 0.0f ? s_forcedScale : Dpi.SystemScale;
+        _width = ToPixels(_logicalWidth);
+        _height = ToPixels(_logicalHeight);
+        Initialize(new nint[] { (nint)s_vtable, (nint)s_scaleVTable });
     }
 
     public static nint Create(PluginViewContext context, EditorView editorView) =>
@@ -86,6 +109,12 @@ internal unsafe sealed class ImGuiPlugView : ComObject
         if (iid == IIds.FUnknown || iid == IIds.IPlugView)
         {
             view = View(0);
+            return true;
+        }
+
+        if (iid == IIds.IPlugViewContentScaleSupport)
+        {
+            view = View(1);
             return true;
         }
 
@@ -146,14 +175,10 @@ internal unsafe sealed class ImGuiPlugView : ComObject
         view._windowHandle = GCHandle.Alloc(view);
         Win32.SetWindowLongPtrW(view._hwnd, Win32.GWLP_USERDATA, GCHandle.ToIntPtr(view._windowHandle));
 
-        view._imguiContext = ImGui.CreateContext();
-        ImGui.SetCurrentContext(view._imguiContext);
-
-        var io = ImGui.GetIO();
-        io.NativePtr->IniFilename = null;
-        io.DisplaySize = new Vector2(view._width, view._height);
-        view._renderer = new SkiaRenderer(view._width, view._height, io.Fonts);
-        view._editorView.Attach(view._context, view._width, view._height);
+        // The monitor the child lands on decides the scale, unless the host already asked for one.
+        view.UpdateScaleFromWindow();
+        view.CreateRenderer();
+        view._editorView.Attach(view._context, view.LogicalWidth, view.LogicalHeight);
         view._lastTick = Stopwatch.GetTimestamp();
 
         Win32.SetTimer(view._hwnd, TimerId, 16, 0);
@@ -237,7 +262,7 @@ internal unsafe sealed class ImGuiPlugView : ComObject
         view._width = width;
         view._height = height;
         view._renderer?.Resize(width, height);
-        view._editorView.Resize(width, height);
+        view._editorView.Resize(view.ToLogical(width), view.ToLogical(height));
         return Result.Ok;
     }
 
@@ -266,6 +291,25 @@ internal unsafe sealed class ImGuiPlugView : ComObject
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
     private static int CheckSizeConstraint(void* self, ViewRect* rect) => Result.Ok;
+
+    // ----- IPlugViewContentScaleSupport -----
+
+    /// <summary>
+    /// Host-driven content scaling (pluginterfaces/gui/iplugviewcontentscalesupport.h).
+    /// Returning <see cref="Result.Ok"/> (kResultTrue) accepts the factor; the view then
+    /// requests the scaled size from the host through IPlugFrame::resizeView.
+    /// </summary>
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
+    private static int SetContentScaleFactor(void* self, float factor)
+    {
+        if (!(factor >= MinScale) || !(factor <= MaxScale))
+            return Result.InvalidArgument;
+
+        var view = Self<ImGuiPlugView>(self);
+        view._hostScale = factor;
+        view.ApplyScale(factor, notifyHost: true);
+        return Result.Ok;
+    }
 
     // ----- window / rendering -----
 
@@ -346,6 +390,12 @@ internal unsafe sealed class ImGuiPlugView : ComObject
 
                 return true;
             }
+
+            case Win32.WM_DPICHANGED:
+            case Win32.WM_DPICHANGED_AFTERPARENT:
+                UpdateScaleFromWindow();
+                Win32.InvalidateRect(hwnd, null, 0);
+                return true;
 
             case Win32.WM_MOUSEMOVE:
                 io.AddMousePosEvent(MouseX(lParam), MouseY(lParam));
@@ -447,8 +497,9 @@ internal unsafe sealed class ImGuiPlugView : ComObject
 
     private void DispatchPointer(UiPointerAction action, UiMouseButton button, nint lParam)
     {
-        float x = MouseX(lParam);
-        float y = MouseY(lParam);
+        // Client coordinates are physical pixels; author views work in logical units.
+        float x = MouseX(lParam) / _scale;
+        float y = MouseY(lParam) / _scale;
         Input.SetPointer(x, y);
         UpdateInputModifiers();
 
@@ -564,6 +615,101 @@ internal unsafe sealed class ImGuiPlugView : ComObject
                type[3] == (byte)'D' && type[4] == 0;
     }
 
+    // ----- DPI / content scaling -----
+
+    private int LogicalWidth => ToLogical(_width);
+
+    private int LogicalHeight => ToLogical(_height);
+
+    private int ToPixels(int logical) => Math.Max(1, (int)MathF.Round(logical * _scale));
+
+    private int ToLogical(int pixels) => Math.Max(1, (int)MathF.Round(pixels / _scale));
+
+    private void UpdateScaleFromWindow()
+    {
+        if (_hwnd == 0 || _hostScale > 0.0f || s_forcedScale > 0.0f)
+            return;
+
+        ApplyScale(Dpi.Scale(_hwnd), notifyHost: false);
+    }
+
+    /// <summary>
+    /// Applies a new physical-per-logical factor. The font atlas is rebuilt so text is
+    /// rendered at the scaled pixel size instead of being stretched, and the host is asked
+    /// to resize the view when the factor came from <c>setContentScaleFactor</c>.
+    /// </summary>
+    private void ApplyScale(float scale, bool notifyHost)
+    {
+        if (!(scale >= MinScale) || !(scale <= MaxScale) || MathF.Abs(scale - _scale) < 0.001f)
+            return;
+
+        _scale = scale;
+        _width = ToPixels(_logicalWidth);
+        _height = ToPixels(_logicalHeight);
+
+        SkiaRenderer? renderer = _renderer;
+        _renderer = null;
+        renderer?.Dispose();
+
+        if (_hwnd != 0)
+        {
+            Win32.SetWindowPos(
+                _hwnd, 0, 0, 0, _width, _height,
+                Win32.SWP_NOMOVE | Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
+        }
+
+        if (renderer != null)
+            CreateRenderer();
+
+        // A rebuilt atlas invalidates the previous snapshot.
+        _snapshotTaken = false;
+
+        if (notifyHost)
+            RequestHostResize();
+    }
+
+    private void CreateRenderer()
+    {
+        if (_imguiContext != 0)
+        {
+            ImGui.DestroyContext(_imguiContext);
+            _imguiContext = 0;
+        }
+
+        _imguiContext = ImGui.CreateContext();
+        ImGui.SetCurrentContext(_imguiContext);
+
+        var io = ImGui.GetIO();
+        io.NativePtr->IniFilename = null;
+        io.DisplaySize = new Vector2(_width, _height);
+        _renderer = new SkiaRenderer(_width, _height, io.Fonts, _scale);
+    }
+
+    /// <summary>IPlugFrame::resizeView, slot 3; the host responds with <c>onSize</c>.</summary>
+    private void RequestHostResize()
+    {
+        // Before attach the host only needs getSize to report the scaled size.
+        void* frame = (void*)_frame;
+        if (frame == null || _hwnd == 0)
+            return;
+
+        var rect = new ViewRect { Left = 0, Top = 0, Right = _width, Bottom = _height };
+        nint* vtable = *(nint**)frame;
+        ((delegate* unmanaged[Stdcall]<void*, void*, ViewRect*, int>)vtable[3])(frame, View(0), &rect);
+    }
+
+    private static float ReadForcedScale()
+    {
+        string? text = Environment.GetEnvironmentVariable("VST3SHARP_EDITOR_SCALE");
+        if (string.IsNullOrWhiteSpace(text))
+            return 0.0f;
+
+        return float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float scale) &&
+               scale >= MinScale && scale <= MaxScale
+            ? scale
+            : 0.0f;
+    }
+
     private void Render()
     {
         if (_renderer == null || _imguiContext == 0)
@@ -590,7 +736,7 @@ internal unsafe sealed class ImGuiPlugView : ComObject
         // Texture-based AA lines sample blank atlas texels in this custom renderer, so keep them vertex-colored.
         ImDrawListPtr drawList = ImGui.GetWindowDrawList();
         drawList.Flags &= ~ImDrawListFlags.AntiAliasedLinesUseTex;
-        _editorView.OnRender(new UiCanvas(drawList, _width, _height));
+        _editorView.OnRender(new UiCanvas(drawList, _editorView.Width, _editorView.Height, _scale));
         ImGui.End();
         ImGui.PopStyleVar();
         ImGui.Render();

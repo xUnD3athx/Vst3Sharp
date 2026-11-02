@@ -20,6 +20,8 @@ internal static unsafe class Win32
     public const uint WM_KEYUP = 0x0101;
     public const uint WM_CHAR = 0x0102;
     public const uint WM_TIMER = 0x0113;
+    public const uint WM_DPICHANGED = 0x02E0;
+    public const uint WM_DPICHANGED_AFTERPARENT = 0x02E3;
     public const uint WM_MOUSEMOVE = 0x0200;
     public const uint WM_LBUTTONDOWN = 0x0201;
     public const uint WM_LBUTTONUP = 0x0202;
@@ -38,6 +40,15 @@ internal static unsafe class Win32
 
     public const uint SRCCOPY = 0x00CC0020;
     public const uint DIB_RGB_COLORS = 0;
+
+    public const uint SWP_NOSIZE = 0x0001;
+    public const uint SWP_NOMOVE = 0x0002;
+    public const uint SWP_NOZORDER = 0x0004;
+    public const uint SWP_NOACTIVATE = 0x0010;
+
+    /// <summary>Windows' 100% DPI baseline (shcore <c>USER_DEFAULT_SCREEN_DPI</c>).</summary>
+    public const float DefaultDpi = 96.0f;
+    public const int LOGPIXELSX = 88;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
@@ -156,9 +167,111 @@ internal static unsafe class Win32
     [DllImport("user32.dll")]
     public static extern int InvalidateRect(nint hwnd, RECT* rect, int erase);
 
+    [DllImport("user32.dll")]
+    public static extern int SetWindowPos(
+        nint hwnd, nint after, int x, int y, int width, int height, uint flags);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetDpiForWindow(nint hwnd);
+
+    [DllImport("user32.dll")]
+    public static extern uint GetDpiForSystem();
+
+    [DllImport("gdi32.dll")]
+    public static extern int GetDeviceCaps(nint hdc, int index);
+
     [DllImport("gdi32.dll")]
     public static extern int StretchDIBits(
         nint hdc, int xDest, int yDest, int widthDest, int heightDest,
         int xSrc, int ySrc, int widthSrc, int heightSrc,
         void* bits, BITMAPINFO* info, uint usage, uint rop);
+}
+
+/// <summary>
+/// DPI lookup for editor windows. <c>GetDpiForWindow</c> needs Windows 10 1607; older
+/// systems fall back to the historical GetDeviceCaps value (90/96/120/144/192).
+/// </summary>
+internal static class Dpi
+{
+    private static float s_systemScale;
+    private static bool s_systemScaleKnown;
+    private static bool s_dpiForWindowUnavailable;
+    private static bool s_dpiForSystemUnavailable;
+
+    /// <summary>Effective physical pixels per logical unit for a window.</summary>
+    public static float Scale(nint hwnd)
+    {
+        if (hwnd != 0 && !s_dpiForWindowUnavailable)
+        {
+            try
+            {
+                uint dpi = Win32.GetDpiForWindow(hwnd);
+                if (dpi != 0)
+                    return dpi / Win32.DefaultDpi;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                s_dpiForWindowUnavailable = true;
+            }
+        }
+
+        return SystemScale;
+    }
+
+    /// <summary>Scale to use before a window exists (the host may override it later).</summary>
+    public static float SystemScale
+    {
+        get
+        {
+            if (s_systemScaleKnown)
+                return s_systemScale;
+
+            s_systemScaleKnown = true;
+            s_systemScale = QuerySystemScale();
+            return s_systemScale;
+        }
+    }
+
+    private static float QuerySystemScale()
+    {
+        if (!s_dpiForSystemUnavailable)
+        {
+            try
+            {
+                uint dpi = Win32.GetDpiForSystem();
+                if (dpi != 0)
+                    return dpi / Win32.DefaultDpi;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                s_dpiForSystemUnavailable = true;
+            }
+        }
+
+        return QueryDeviceCapsScale();
+    }
+
+    private static float QueryDeviceCapsScale()
+    {
+        try
+        {
+            nint dc = Win32.GetDC(0);
+            if (dc == 0)
+                return 1.0f;
+
+            try
+            {
+                int dpi = Win32.GetDeviceCaps(dc, Win32.LOGPIXELSX);
+                return dpi > 0 ? dpi / Win32.DefaultDpi : 1.0f;
+            }
+            finally
+            {
+                Win32.ReleaseDC(0, dc);
+            }
+        }
+        catch
+        {
+            return 1.0f;
+        }
+    }
 }

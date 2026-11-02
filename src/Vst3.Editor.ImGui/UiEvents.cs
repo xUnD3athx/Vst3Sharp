@@ -67,7 +67,7 @@ public readonly struct UiPointerEvent
     /// <summary>The button that changed; <see cref="UiMouseButton.None"/> for move events.</summary>
     public UiMouseButton Button { get; }
 
-    /// <summary>View-local position in physical pixels.</summary>
+    /// <summary>View-local position in logical (device-independent) pixels.</summary>
     public float X { get; }
 
     public float Y { get; }

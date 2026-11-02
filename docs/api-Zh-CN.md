@@ -287,6 +287,24 @@ public sealed class MyEditor : EditorView
 | `OnFocusChanged` | `virtual void OnFocusChanged(bool focused)` |
 | `OnResize` | `virtual void OnResize(int width, int height)` |
 
+### DPI 与内容缩放
+
+视图实现了 `IPlugViewContentScaleSupport`：宿主可在 attach 前后调用 `setContentScaleFactor`，并在窗口移动到不同缩放的显示器时再次调用。插件返回 `kResultTrue`，`getSize` 上报缩放后的尺寸，并通过 `IPlugFrame::resizeView` 请求宿主调整窗口；宿主不调用时，缩放因子取自 `GetDpiForWindow`（Windows 10 1607+，更老系统回退到设备 DPI）。
+
+编辑器侧的一切都使用**逻辑单位**（与设备无关的像素）：
+
+| 接口 | 单位 |
+| --- | --- |
+| `EditorView.Width` / `Height`、`OnResize` | 逻辑 |
+| `UiPointerEvent`、`UiWheelEvent`、`UiInput` 坐标 | 逻辑 |
+| `UiCanvas` 参数、`Width` / `Height`、`MeasureText` | 逻辑 |
+| `UiCanvas.Text(size)` | 逻辑；0 表示当前字号 |
+| `EditorFont.PixelSize` | 逻辑；字体图集按 `PixelSize × 缩放` 烘焙 |
+
+因此同一份布局在 100%、150%、200% 或宿主缩放倍率下都能正确显示：框架负责逻辑单位到物理像素的换算，并在倍率变化时重建字体图集，让文字重新栅格化而不是被拉伸。需要时可用 `UiCanvas.Scale` 读取当前倍率；与宿主交换的尺寸（`getSize`、`onSize`）仍是物理像素。
+
+离线截图可用环境变量 `VST3SHARP_EDITOR_SCALE` 强制指定倍率并跳过 DPI 查询（例如 `1.5`）。
+
 ### EditorFont
 
 编辑器默认使用随插件发布的 **Noto Sans**（`Fonts/NotoSans-Regular.ttf`）；字形范围为中日韩时自动合并 **Noto Sans SC** 子集（`Fonts/NotoSansSC-Regular.ttf`）。两者均为 SIL OFL 1.1，可随插件分发。需要换字体、换字号或换字形范围时，在首次打开编辑器前配置：
@@ -307,7 +325,7 @@ static GainPlugin()
 | --- | --- |
 | `UseFile(path, pixelSize = 16, glyphRange = Default, faceIndex = 0)` | 选择字体文件并设置字号、字形范围、TTC 中的字体序号 |
 | `FilePath` | 字体路径；相对路径按插件模块目录解析；为空时使用随包字体 |
-| `PixelSize` | 基础字号（像素），默认 16 |
+| `PixelSize` | 基础字号（逻辑像素）；图集按 `PixelSize × 内容缩放` 烘焙；默认 16 |
 | `GlyphRange` | `EditorGlyphRange`：`Default`、`Latin`、`Greek`、`Cyrillic`、`ChineseSimplified`、`ChineseFull`、`Japanese`、`Korean`、`Thai`、`Vietnamese` |
 | `FaceIndex` | TTC 集合中的字体序号，单字体文件为 0 |
 | `UseBundledFont` | 未指定 `FilePath` 时是否使用随包字体，默认 `true`；设为 `false` 回到 ImGui 内置位图字体 |
@@ -322,11 +340,12 @@ static GainPlugin()
 
 ### UiCanvas
 
-仅在 `OnRender` 内有效，坐标为视区物理像素。
+仅在 `OnRender` 内有效，坐标与尺寸使用逻辑单位（与设备无关的像素），由画布按当前 DPI/缩放倍率换算为物理像素。
 
 | 方法 | 签名 |
 | --- | --- |
-| `Width` / `Height` | `float` |
+| `Width` / `Height` | `float`，逻辑单位 |
+| `Scale` | `float`；每个逻辑单位对应的物理像素 |
 | `Rect` | `Rect(x, y, width, height, UiColor)` |
 | `RoundRect` | `RoundRect(x, y, width, height, radius, UiColor)` |
 | `RectOutline` | `RectOutline(x, y, width, height, UiColor, thickness = 1, radius = 0)` |
