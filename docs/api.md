@@ -39,7 +39,9 @@
 | --- | --- | --- |
 | `AudioPlugin` | `Vst3` | Plugin base class |
 | `AudioContext` | `Vst3` | One audio block |
-| `AudioBuffer`, `AudioChannel` | `Vst3` | Bus and channel views |
+| `AudioBuffer`, `AudioChannel` | `Vst3` | 32-bit bus and channel views |
+| `AudioBuffer64`, `AudioChannel64` | `Vst3` | 64-bit bus and channel views |
+| `AudioSampleSize` | `Vst3` | `Float32` / `Float64` block format |
 | `FloatParameter` | `Vst3` | Parameter field handle |
 | `MidiEvent`, `MidiEventKind` | `Vst3` | MIDI events |
 | `PluginKind` | `Vst3` | `Effect` / `Instrument` |
@@ -66,6 +68,8 @@
 | `OnActivated` | `virtual void OnActivated(bool active)` | Maps to `setActive` |
 | `OnTerminate` | `virtual void OnTerminate()` | Called before destruction |
 | `Parameters` | `protected ParameterCollection Parameters { get; }` | Parameters for this instance |
+| `SampleSize` | `AudioSampleSize` | Format selected by the host for the current setup |
+| `SupportsDoublePrecision` | `virtual bool` | `false`; return `true` to accept 64-bit blocks |
 | `DeclareParameters` | `virtual IReadOnlyList<ParameterDescriptor>` | Implemented by the generator |
 | `BindParameters` | `virtual void BindParameters()` | Implemented by the generator |
 
@@ -76,11 +80,38 @@ One VST3 instance corresponds to one plugin object. All callbacks except `Proces
 | Member | Signature | Notes |
 | --- | --- | --- |
 | `SampleCount` | `int` | Samples in this block |
-| `Input` | `AudioBuffer Input(int bus)` | Audio input bus |
-| `Output` | `AudioBuffer Output(int bus)` | Audio output bus |
+| `SampleSize` | `AudioSampleSize` | `Float32` or `Float64`, selected by the host |
+| `IsDouble` | `bool` | `true` for a 64-bit block |
+| `Input` | `AudioBuffer Input(int bus)` | 32-bit audio input bus |
+| `Output` | `AudioBuffer Output(int bus)` | 32-bit audio output bus |
+| `Input64` | `AudioBuffer64 Input64(int bus)` | 64-bit audio input bus |
+| `Output64` | `AudioBuffer64 Output64(int bus)` | 64-bit audio output bus |
 | `Events` | `ReadOnlySpan<MidiEvent>` | Events in this block, retaining the original `SampleOffset` |
 
-A `ref struct`, valid only within the current `Process` call. A missing bus or an out-of-range index returns an empty buffer with `ChannelCount == 0`. The framework does not split audio blocks by event offset; the processing point of each event is decided by `Process`.
+A `ref struct`, valid only within the current `Process` call. A missing bus or an out-of-range index returns an empty buffer with `ChannelCount == 0`. In a 64-bit block the 32-bit accessors return empty buffers, and vice versa. The framework does not split audio blocks by event offset; the processing point of each event is decided by `Process`.
+
+To accept 64-bit blocks, override `SupportsDoublePrecision` and branch on `IsDouble`:
+
+```csharp
+public override bool SupportsDoublePrecision => true;
+
+protected override void Process(AudioContext context)
+{
+    if (context.IsDouble)
+    {
+        var output = context.Output64(0);
+        foreach (var channel in output.Channels)
+            for (int i = 0; i < channel.Length; i++)
+                channel[i] = 0.0;
+        return;
+    }
+
+    var output32 = context.Output(0);
+    // 32-bit path
+}
+```
+
+With the default `false`, `canProcessSampleSize(64)` returns false and the host converts to 32-bit before calling the plugin.
 
 ### AudioBuffer / AudioChannel
 
@@ -97,7 +128,20 @@ A `ref struct`, valid only within the current `Process` call. A missing bus or a
 | `Samples` | `Span<float>` |
 | `this[int i]` | Reads or writes a single sample |
 
-Audio is always 32-bit float.
+| `AudioBuffer64` | Notes |
+| --- | --- |
+| `ChannelCount` | Number of channels |
+| `this[int channel]` | `Span<double>`; out-of-range indexes return an empty span |
+| `Channels` | `foreach`-enumerable; elements are `AudioChannel64` |
+
+| `AudioChannel64` | Notes |
+| --- | --- |
+| `Index` | Channel index |
+| `Length` | Sample count |
+| `Samples` | `Span<double>` |
+| `this[int i]` | Reads or writes a single sample |
+
+The framework supports both 32-bit float and 64-bit double process blocks. A plugin opts into 64-bit with `SupportsDoublePrecision`; `AudioContext.SampleSize` (or `IsDouble`) selects the matching buffer type.
 
 ### FloatParameter
 
@@ -345,11 +389,13 @@ Without the generator, the plugin constructs `PluginDescriptor` itself and also 
 | `Parameters` | `ParameterCollection` |
 | `SampleRate` | `double` |
 | `MaxBlockSize` | `int` |
+| `SymbolicSampleSize` | `int`; `SampleSizes.Sample32` / `Sample64` |
+| `SupportsDoublePrecision` | `virtual bool`; `false` by default |
 | `SetupProcessing` | `virtual void SetupProcessing(double sampleRate, int maxBlockSize)` |
 | `SetActive` | `virtual void SetActive(bool active)` |
 | `Terminate` | `virtual void Terminate()` |
 | `Process` | `abstract void Process(in ProcessContext context)` |
 
-`ProcessContext` exposes `AudioBusBuffers*`, `Event*`, `InputBusCount`, `OutputBusCount`, and `EventCount` directly, plus `Input(int)` / `Output(int)` returning `Vst3.Plugin.AudioBuffer`. The `AudioBuffer` in this namespace provides only `ChannelCount` and an indexer; it has no `Channels`.
+`ProcessContext` exposes `AudioBusBuffers*`, `Event*`, `InputBusCount`, `OutputBusCount`, `EventCount`, and `SymbolicSampleSize` directly, plus `Input(int)` / `Output(int)` returning `Vst3.Plugin.AudioBuffer` and `Input64(int)` / `Output64(int)` returning `Vst3.Plugin.AudioBuffer64`. The `AudioBuffer` types in this namespace provide only `ChannelCount` and an indexer; they have no `Channels`.
 
 `IPluginViewFactory.CreateView(PluginViewContext context)` returns an arbitrary `IPlugView*`; window, input, and rendering are handled by the implementation.

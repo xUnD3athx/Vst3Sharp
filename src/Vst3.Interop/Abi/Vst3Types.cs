@@ -176,6 +176,16 @@ public unsafe struct AudioBusBuffers
     public int NumChannels;
     public ulong SilenceFlags;
     public float** ChannelBuffers32;
+
+    /// <summary>
+    /// The same union slot as <see cref="ChannelBuffers32"/>, reinterpreted for 64-bit process blocks.
+    /// Valid only when <see cref="ProcessData.SymbolicSampleSize"/> is <see cref="SampleSizes.Sample64"/>.
+    /// </summary>
+    public double** ChannelBuffers64
+    {
+        get => (double**)ChannelBuffers32;
+        set => ChannelBuffers32 = (float**)value;
+    }
 }
 
 [StructLayout(LayoutKind.Sequential)]

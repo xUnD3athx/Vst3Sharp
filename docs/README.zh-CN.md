@@ -4,6 +4,8 @@
 
 Vst3Sharp让你能使用 C# 编写 VST3 插件。你可以使用 NativeAOT 直接编译原生 DLL，避免使用 .NET 运行时。你不需要编写任何 C++、CMake，以及 vtable。
 
+支持 32-bit float 与 64-bit double 处理块；64-bit 由插件按需开启。
+
 # 环境
 
 Windows x64 · .NET 10

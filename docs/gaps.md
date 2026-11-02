@@ -2,7 +2,8 @@
 
 ## 音频处理
 
-- 仅处理 32-bit float；`getLatencySamples` 和 `getTailSamples` 固定返回 0。
+- 默认按 32-bit float 处理。插件在 `AudioPlugin` 中 override `SupportsDoublePrecision => true` 后，可按 64-bit double 处理（`AudioContext.IsDouble` + `Input64`/`Output64`）；低层 `AudioProcessor` 同样通过 `SupportsDoublePrecision` 与 `ProcessContext.SymbolicSampleSize` 支持。未开启时由宿主转换。
+- `getLatencySamples` 和 `getTailSamples` 固定返回 0。
 - 不支持采样级自动化，自动化按音频块生效。
 - 事件仅解析 note on/off，不包含 MIDI CC 等语义。
 - `getParamStringByValue` 仅返回数字，单位由宿主显示。

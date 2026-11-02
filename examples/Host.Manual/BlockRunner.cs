@@ -91,6 +91,67 @@ internal static unsafe class BlockRunner
         }
     }
 
+    public static bool Run64(
+        delegate* unmanaged[Stdcall]<void*, ProcessData*, int> process,
+        void* processor,
+        double input,
+        double expected,
+        void* changes = null)
+    {
+        double[] inLeft = new double[Frames];
+        double[] inRight = new double[Frames];
+        double[] outLeft = new double[Frames];
+        double[] outRight = new double[Frames];
+
+        Array.Fill(inLeft, input);
+        Array.Fill(inRight, input);
+
+        fixed (double* pInLeft = inLeft, pInRight = inRight, pOutLeft = outLeft, pOutRight = outRight)
+        {
+            double** inChannels = stackalloc double*[2];
+            inChannels[0] = pInLeft;
+            inChannels[1] = pInRight;
+
+            double** outChannels = stackalloc double*[2];
+            outChannels[0] = pOutLeft;
+            outChannels[1] = pOutRight;
+
+            AudioBusBuffers inputBus = default;
+            inputBus.NumChannels = 2;
+            inputBus.ChannelBuffers64 = inChannels;
+
+            AudioBusBuffers outputBus = default;
+            outputBus.NumChannels = 2;
+            outputBus.ChannelBuffers64 = outChannels;
+
+            ProcessData data = default;
+            data.ProcessMode = ProcessModes.Realtime;
+            data.SymbolicSampleSize = SampleSizes.Sample64;
+            data.NumSamples = Frames;
+            data.NumInputs = 1;
+            data.NumOutputs = 1;
+            data.Inputs = &inputBus;
+            data.Outputs = &outputBus;
+            data.InputParameterChanges = changes;
+
+            int hr = process(processor, &data);
+
+            bool pass = true;
+            for (int i = 0; i < Frames; i++)
+            {
+                if (Math.Abs(outLeft[i] - expected) > 1e-9 || Math.Abs(outRight[i] - expected) > 1e-9)
+                {
+                    pass = false;
+                    break;
+                }
+            }
+
+            Console.WriteLine(
+                $"  process64 hr=0x{hr:X8} out={outLeft[0]:0.000000} expected={expected:0.000000} -> {(pass ? "PASS" : "FAIL")}");
+            return pass;
+        }
+    }
+
     public static float RunInstrument(
         delegate* unmanaged[Stdcall]<void*, ProcessData*, int> process,
         void* processor,

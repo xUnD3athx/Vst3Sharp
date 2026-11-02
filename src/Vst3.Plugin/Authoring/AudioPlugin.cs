@@ -10,6 +10,20 @@ public abstract class AudioPlugin
 
     protected ParameterCollection Parameters => ParameterStore;
 
+    /// <summary>Sample format selected by the host for the current setup.</summary>
+    public AudioSampleSize SampleSize { get; private set; } = AudioSampleSize.Float32;
+
+    /// <summary>
+    /// Return <c>true</c> to accept 64-bit (double) process blocks. Keep the default <c>false</c>
+    /// to advertise 32-bit only, in which case the host converts for the plugin.
+    /// </summary>
+    /// <remarks>
+    /// When enabled, <see cref="Process"/> must branch on <see cref="AudioContext.IsDouble"/>
+    /// and use <see cref="AudioContext.Input64"/> / <see cref="AudioContext.Output64"/> for the
+    /// 64-bit path. Calling the 32-bit accessors in a 64-bit block returns empty buffers.
+    /// </remarks>
+    public virtual bool SupportsDoublePrecision => false;
+
     protected abstract void Process(AudioContext context);
 
     public virtual void OnSetup(double sampleRate, int maxBlockSize)
@@ -40,6 +54,8 @@ public abstract class AudioPlugin
         ParameterStore = parameters;
         BindParameters();
     }
+
+    internal void Prepare(AudioSampleSize sampleSize) => SampleSize = sampleSize;
 
     internal void Run(in AudioContext context) => Process(context);
 }

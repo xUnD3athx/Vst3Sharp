@@ -39,7 +39,9 @@
 | --- | --- | --- |
 | `AudioPlugin` | `Vst3` | 插件基类 |
 | `AudioContext` | `Vst3` | 一个音频块 |
-| `AudioBuffer`、`AudioChannel` | `Vst3` | 总线与声道 |
+| `AudioBuffer`、`AudioChannel` | `Vst3` | 32-bit 总线与声道 |
+| `AudioBuffer64`、`AudioChannel64` | `Vst3` | 64-bit 总线与声道 |
+| `AudioSampleSize` | `Vst3` | `Float32` / `Float64` 块格式 |
 | `FloatParameter` | `Vst3` | 参数字段句柄 |
 | `MidiEvent`、`MidiEventKind` | `Vst3` | MIDI 事件 |
 | `PluginKind` | `Vst3` | `Effect` / `Instrument` |
@@ -66,6 +68,8 @@
 | `OnActivated` | `virtual void OnActivated(bool active)` | 对应 `setActive` |
 | `OnTerminate` | `virtual void OnTerminate()` | 销毁前调用 |
 | `Parameters` | `protected ParameterCollection Parameters { get; }` | 本实例的参数 |
+| `SampleSize` | `AudioSampleSize` | 宿主为本次 setup 选择的格式 |
+| `SupportsDoublePrecision` | `virtual bool` | 默认 `false`；返回 `true` 以接受 64-bit 块 |
 | `DeclareParameters` | `virtual IReadOnlyList<ParameterDescriptor>` | 由生成器实现 |
 | `BindParameters` | `virtual void BindParameters()` | 由生成器实现 |
 
@@ -76,11 +80,38 @@
 | 成员 | 签名 | 说明 |
 | --- | --- | --- |
 | `SampleCount` | `int` | 本块采样数 |
-| `Input` | `AudioBuffer Input(int bus)` | 音频输入总线 |
-| `Output` | `AudioBuffer Output(int bus)` | 音频输出总线 |
+| `SampleSize` | `AudioSampleSize` | `Float32` 或 `Float64`，由宿主选择 |
+| `IsDouble` | `bool` | 当前块是否为 64-bit |
+| `Input` | `AudioBuffer Input(int bus)` | 32-bit 音频输入总线 |
+| `Output` | `AudioBuffer Output(int bus)` | 32-bit 音频输出总线 |
+| `Input64` | `AudioBuffer64 Input64(int bus)` | 64-bit 音频输入总线 |
+| `Output64` | `AudioBuffer64 Output64(int bus)` | 64-bit 音频输出总线 |
 | `Events` | `ReadOnlySpan<MidiEvent>` | 本块事件，保留原始 `SampleOffset` |
 
-`ref struct`，仅在本次 `Process` 内有效。总线不存在或索引越界时返回 `ChannelCount == 0` 的空 buffer。框架不按事件偏移切分音频块，事件的处理时机由 `Process` 决定。
+`ref struct`，仅在本次 `Process` 内有效。总线不存在或索引越界时返回 `ChannelCount == 0` 的空 buffer。64-bit 块中 32-bit 访问器返回空 buffer，反之亦然。框架不按事件偏移切分音频块，事件的处理时机由 `Process` 决定。
+
+需要接受 64-bit 块时，override `SupportsDoublePrecision` 并按 `IsDouble` 分支：
+
+```csharp
+public override bool SupportsDoublePrecision => true;
+
+protected override void Process(AudioContext context)
+{
+    if (context.IsDouble)
+    {
+        var output = context.Output64(0);
+        foreach (var channel in output.Channels)
+            for (int i = 0; i < channel.Length; i++)
+                channel[i] = 0.0;
+        return;
+    }
+
+    var output32 = context.Output(0);
+    // 32-bit 路径
+}
+```
+
+保持默认 `false` 时，`canProcessSampleSize(64)` 返回 false，宿主会在调用插件前转换为 32-bit。
 
 ### AudioBuffer / AudioChannel
 
@@ -97,7 +128,20 @@
 | `Samples` | `Span<float>` |
 | `this[int i]` | 读写单个采样 |
 
-音频固定为 32-bit float。
+| `AudioBuffer64` | 说明 |
+| --- | --- |
+| `ChannelCount` | 声道数 |
+| `this[int channel]` | `Span<double>`，越界返回空 |
+| `Channels` | 可 `foreach` 遍历，元素为 `AudioChannel64` |
+
+| `AudioChannel64` | 说明 |
+| --- | --- |
+| `Index` | 声道索引 |
+| `Length` | 采样数 |
+| `Samples` | `Span<double>` |
+| `this[int i]` | 读写单个采样 |
+
+框架同时支持 32-bit float 与 64-bit double 处理块。插件通过 `SupportsDoublePrecision` 开启 64-bit；`AudioContext.SampleSize`（或 `IsDouble`）用于选择对应的 buffer 类型。
 
 ### FloatParameter
 
@@ -345,11 +389,13 @@ static GainPlugin()
 | `Parameters` | `ParameterCollection` |
 | `SampleRate` | `double` |
 | `MaxBlockSize` | `int` |
+| `SymbolicSampleSize` | `int`；`SampleSizes.Sample32` / `Sample64` |
+| `SupportsDoublePrecision` | `virtual bool`；默认 `false` |
 | `SetupProcessing` | `virtual void SetupProcessing(double sampleRate, int maxBlockSize)` |
 | `SetActive` | `virtual void SetActive(bool active)` |
 | `Terminate` | `virtual void Terminate()` |
 | `Process` | `abstract void Process(in ProcessContext context)` |
 
-`ProcessContext` 直接暴露 `AudioBusBuffers*`、`Event*`、`InputBusCount`、`OutputBusCount`、`EventCount`，另有 `Input(int)` / `Output(int)` 返回 `Vst3.Plugin.AudioBuffer`。该命名空间下的 `AudioBuffer` 仅提供 `ChannelCount` 和索引器，不提供 `Channels`。
+`ProcessContext` 直接暴露 `AudioBusBuffers*`、`Event*`、`InputBusCount`、`OutputBusCount`、`EventCount` 与 `SymbolicSampleSize`，另有 `Input(int)` / `Output(int)` 返回 `Vst3.Plugin.AudioBuffer`，`Input64(int)` / `Output64(int)` 返回 `Vst3.Plugin.AudioBuffer64`。该命名空间下的 `AudioBuffer` 类型仅提供 `ChannelCount` 和索引器，不提供 `Channels`。
 
 `IPluginViewFactory.CreateView(PluginViewContext context)` 返回任意 `IPlugView*`；该方式下的窗口、输入与渲染由实现方处理。

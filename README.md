@@ -4,6 +4,8 @@
 
 Vst3Sharp lets you write VST3 plugins in C#. NativeAOT compiles them straight into native DLLs, so you skip the .NET runtime. You write no C++, CMake, or vtable code.
 
+Both 32-bit float and 64-bit double process blocks are supported. 64-bit is opt-in per plugin.
+
 # Environment
 
 Windows x64 · .NET 10

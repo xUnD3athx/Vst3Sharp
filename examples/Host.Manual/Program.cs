@@ -8,11 +8,15 @@ if (args.Length >= 2 && args[0] == "synth")
 if (args.Length >= 2 && args[0] == "editor")
     return EditorTest.Run(args[1]);
 
+if (args.Length >= 2 && args[0] == "double")
+    return DoubleTest.Run(args[1]);
+
 if (args.Length < 1)
 {
     Console.Error.WriteLine("usage: Host.Manual <path-to-plugin.vst3>");
     Console.Error.WriteLine("       Host.Manual synth <path-to-instrument.vst3>");
     Console.Error.WriteLine("       Host.Manual editor <path-to-plugin.vst3>");
+    Console.Error.WriteLine("       Host.Manual double <path-to-plugin.vst3>");
     return 1;
 }
 

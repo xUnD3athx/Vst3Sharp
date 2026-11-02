@@ -29,6 +29,9 @@ internal unsafe sealed class PluginComponent : ComObject
     private readonly MidiEvent[] _midiEvents = new MidiEvent[MaxEventsPerBlock];
     private void* _componentHandler;
 
+    private bool SupportsDoublePrecision =>
+        _plugin?.SupportsDoublePrecision ?? _processor?.SupportsDoublePrecision ?? false;
+
     static PluginComponent()
     {
         s_componentVTable = BuildVtable(new nint[]
@@ -392,8 +395,16 @@ internal unsafe sealed class PluginComponent : ComObject
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
-    private static int CanProcessSampleSize(void* self, int symbolicSampleSize) =>
-        symbolicSampleSize == SampleSizes.Sample32 ? Result.Ok : Result.False;
+    private static int CanProcessSampleSize(void* self, int symbolicSampleSize)
+    {
+        if (symbolicSampleSize == SampleSizes.Sample32)
+            return Result.Ok;
+
+        if (symbolicSampleSize == SampleSizes.Sample64 && Self<PluginComponent>(self).SupportsDoublePrecision)
+            return Result.Ok;
+
+        return Result.False;
+    }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
     private static uint GetLatencySamples(void* self) => 0;
@@ -404,12 +415,18 @@ internal unsafe sealed class PluginComponent : ComObject
         if (setup == null)
             return Result.InvalidArgument;
 
-        if (setup->SymbolicSampleSize != SampleSizes.Sample32)
+        int sampleSize = setup->SymbolicSampleSize;
+        if (sampleSize != SampleSizes.Sample32 && sampleSize != SampleSizes.Sample64)
             return Result.False;
 
         var instance = Self<PluginComponent>(self);
+        if (sampleSize == SampleSizes.Sample64 && !instance.SupportsDoublePrecision)
+            return Result.False;
+
         if (instance._plugin != null)
         {
+            instance._plugin.Prepare(
+                sampleSize == SampleSizes.Sample64 ? AudioSampleSize.Float64 : AudioSampleSize.Float32);
             instance._plugin.OnSetup(setup->SampleRate, setup->MaxSamplesPerBlock);
             return Result.Ok;
         }
@@ -418,6 +435,7 @@ internal unsafe sealed class PluginComponent : ComObject
         if (processor == null)
             return Result.Ok;
 
+        processor.SymbolicSampleSize = sampleSize;
         processor.SampleRate = setup->SampleRate;
         processor.MaxBlockSize = setup->MaxSamplesPerBlock;
         processor.SetupProcessing(setup->SampleRate, setup->MaxSamplesPerBlock);
@@ -434,6 +452,14 @@ internal unsafe sealed class PluginComponent : ComObject
             return Result.InvalidArgument;
 
         var instance = Self<PluginComponent>(self);
+
+        int sampleSize = data->SymbolicSampleSize;
+        if (sampleSize != SampleSizes.Sample32 && sampleSize != SampleSizes.Sample64)
+            return Result.False;
+
+        if (sampleSize == SampleSizes.Sample64 && !instance.SupportsDoublePrecision)
+            return Result.False;
+
         ApplyParameterChanges(data, instance);
 
         int eventCount = 0;
@@ -465,7 +491,7 @@ internal unsafe sealed class PluginComponent : ComObject
             {
                 var context = new AudioContext(
                     data->NumSamples, data->Inputs, data->NumInputs,
-                    data->Outputs, data->NumOutputs, midi, eventCount);
+                    data->Outputs, data->NumOutputs, midi, eventCount, sampleSize);
                 instance._plugin.Run(in context);
             }
         }
@@ -478,6 +504,7 @@ internal unsafe sealed class PluginComponent : ComObject
                     SampleCount = data->NumSamples,
                     InputBusCount = data->NumInputs,
                     OutputBusCount = data->NumOutputs,
+                    SymbolicSampleSize = sampleSize,
                     Inputs = data->Inputs,
                     Outputs = data->Outputs,
                     Events = events,

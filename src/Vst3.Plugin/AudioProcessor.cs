@@ -7,23 +7,41 @@ public unsafe ref struct ProcessContext
     public int SampleCount;
     public int InputBusCount;
     public int OutputBusCount;
+
+    /// <summary>VST3 symbolic sample size: <see cref="SampleSizes.Sample32"/> or <see cref="SampleSizes.Sample64"/>.</summary>
+    public int SymbolicSampleSize;
+
     public AudioBusBuffers* Inputs;
     public AudioBusBuffers* Outputs;
     public Event* Events;
     public int EventCount;
 
+    /// <summary>32-bit input bus. Returns an empty buffer in a 64-bit block.</summary>
     public AudioBuffer Input(int index) =>
-        Inputs != null && (uint)index < (uint)InputBusCount
+        SymbolicSampleSize == SampleSizes.Sample32 && Inputs != null && (uint)index < (uint)InputBusCount
             ? new AudioBuffer(&Inputs[index], SampleCount)
             : default;
 
+    /// <summary>64-bit input bus. Returns an empty buffer in a 32-bit block.</summary>
+    public AudioBuffer64 Input64(int index) =>
+        SymbolicSampleSize == SampleSizes.Sample64 && Inputs != null && (uint)index < (uint)InputBusCount
+            ? new AudioBuffer64(&Inputs[index], SampleCount)
+            : default;
+
+    /// <summary>32-bit output bus. Returns an empty buffer in a 64-bit block.</summary>
     public AudioBuffer Output(int index) =>
-        Outputs != null && (uint)index < (uint)OutputBusCount
+        SymbolicSampleSize == SampleSizes.Sample32 && Outputs != null && (uint)index < (uint)OutputBusCount
             ? new AudioBuffer(&Outputs[index], SampleCount)
+            : default;
+
+    /// <summary>64-bit output bus. Returns an empty buffer in a 32-bit block.</summary>
+    public AudioBuffer64 Output64(int index) =>
+        SymbolicSampleSize == SampleSizes.Sample64 && Outputs != null && (uint)index < (uint)OutputBusCount
+            ? new AudioBuffer64(&Outputs[index], SampleCount)
             : default;
 }
 
-/// <summary>Span-based view over one audio bus. Author code rarely needs pointers.</summary>
+/// <summary>Span-based view over one 32-bit audio bus. Author code rarely needs pointers.</summary>
 public readonly unsafe ref struct AudioBuffer
 {
     private readonly AudioBusBuffers* _bus;
@@ -49,6 +67,32 @@ public readonly unsafe ref struct AudioBuffer
     }
 }
 
+/// <summary>Span-based view over one 64-bit audio bus. Author code rarely needs pointers.</summary>
+public readonly unsafe ref struct AudioBuffer64
+{
+    private readonly AudioBusBuffers* _bus;
+    private readonly int _sampleCount;
+
+    internal AudioBuffer64(AudioBusBuffers* bus, int sampleCount)
+    {
+        _bus = bus;
+        _sampleCount = bus != null && bus->NumChannels > 0 ? sampleCount : 0;
+    }
+
+    public int ChannelCount => _sampleCount > 0 ? _bus->NumChannels : 0;
+
+    public Span<double> this[int channel]
+    {
+        get
+        {
+            if (_sampleCount <= 0 || (uint)channel >= (uint)_bus->NumChannels)
+                return Span<double>.Empty;
+
+            return new Span<double>(_bus->ChannelBuffers64[channel], _sampleCount);
+        }
+    }
+}
+
 /// <summary>Base class for the DSP part of a plugin. Runs on the audio thread.</summary>
 public abstract unsafe class AudioProcessor
 {
@@ -57,6 +101,17 @@ public abstract unsafe class AudioProcessor
     public double SampleRate { get; internal set; }
 
     public int MaxBlockSize { get; internal set; }
+
+    /// <summary>VST3 symbolic sample size selected by the host for the current setup.</summary>
+    public int SymbolicSampleSize { get; internal set; } = SampleSizes.Sample32;
+
+    /// <summary>
+    /// Return <c>true</c> to accept 64-bit process blocks. The default advertises 32-bit only
+    /// and lets the host convert. When enabled, <see cref="Process"/> must read
+    /// <see cref="ProcessContext.SymbolicSampleSize"/> and use <see cref="ProcessContext.Input64"/> /
+    /// <see cref="ProcessContext.Output64"/> for the 64-bit path.
+    /// </summary>
+    public virtual bool SupportsDoublePrecision => false;
 
     public virtual void SetupProcessing(double sampleRate, int maxBlockSize)
     {
