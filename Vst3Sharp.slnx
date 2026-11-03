@@ -3,7 +3,7 @@
     <Project Path="src/Vst3.Interop/Vst3.Interop.csproj" />
     <Project Path="src/Vst3.Plugin/Vst3.Plugin.csproj" />
     <Project Path="src/Vst3.Plugin.Generator/Vst3.Plugin.Generator.csproj" />
-    <Project Path="src/Vst3.Editor.ImGui/Vst3.Editor.ImGui.csproj" />
+    <Project Path="src/Vst3.Editor/Vst3.Editor.csproj" />
   </Folder>
   <Folder Name="/examples/">
     <Project Path="examples/Host.Manual/Host.Manual.csproj" />
