@@ -32,6 +32,12 @@ internal unsafe sealed class PluginComponent : ComObject
     private bool SupportsDoublePrecision =>
         _plugin?.SupportsDoublePrecision ?? _processor?.SupportsDoublePrecision ?? false;
 
+    /// <summary>Latency the host must compensate, taken from the plugin or the low-level processor.</summary>
+    private int LatencySamples => _plugin?.LatencySamples ?? _processor?.LatencySamples ?? 0;
+
+    /// <summary>Tail length; a negative value maps to VST3 <c>kInfiniteTail</c>.</summary>
+    private int TailSamples => _plugin?.TailSamples ?? _processor?.TailSamples ?? 0;
+
     static PluginComponent()
     {
         s_componentVTable = BuildVtable(new nint[]
@@ -106,7 +112,7 @@ internal unsafe sealed class PluginComponent : ComObject
         if (_plugin != null)
         {
             _parameters = new ParameterCollection(_plugin.DeclareParameters());
-            _plugin.Initialize(_parameters);
+            _plugin.Initialize(_parameters, () => RestartComponent(RestartFlags.LatencyChanged));
         }
         else
         {
@@ -407,7 +413,11 @@ internal unsafe sealed class PluginComponent : ComObject
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
-    private static uint GetLatencySamples(void* self) => 0;
+    private static uint GetLatencySamples(void* self)
+    {
+        int latency = Self<PluginComponent>(self).LatencySamples;
+        return latency > 0 ? (uint)latency : 0u;
+    }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
     private static int SetupProcessing(void* self, ProcessSetup* setup)
@@ -519,7 +529,11 @@ internal unsafe sealed class PluginComponent : ComObject
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
-    private static uint GetTailSamples(void* self) => 0;
+    private static uint GetTailSamples(void* self)
+    {
+        int tail = Self<PluginComponent>(self).TailSamples;
+        return tail < 0 ? uint.MaxValue : (uint)tail;
+    }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
     private static uint GetProcessContextRequirements(void* self) => 0;
@@ -692,6 +706,23 @@ internal unsafe sealed class PluginComponent : ComObject
 
         nint* vtable = *(nint**)handler;
         ((delegate* unmanaged[Stdcall]<void*, uint, int>)vtable[5])(handler, id);
+    }
+
+    /// <summary>
+    /// IComponentHandler::restartComponent, slot 6. Called when the plugin changes something the
+    /// host caches — latency in particular, so the host re-reads getLatencySamples.
+    /// </summary>
+    internal void RestartComponent(int flags)
+    {
+        void* handler = _componentHandler;
+        if (handler == null)
+            return;
+
+        nint* vtable = *(nint**)handler;
+        if (vtable[6] == 0)
+            return;
+
+        ((delegate* unmanaged[Stdcall]<void*, int, int>)vtable[6])(handler, flags);
     }
 
     // ----- helpers -----

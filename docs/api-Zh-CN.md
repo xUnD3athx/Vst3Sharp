@@ -70,10 +70,24 @@
 | `Parameters` | `protected ParameterCollection Parameters { get; }` | 本实例的参数 |
 | `SampleSize` | `AudioSampleSize` | 宿主为本次 setup 选择的格式 |
 | `SupportsDoublePrecision` | `virtual bool` | 默认 `false`；返回 `true` 以接受 64-bit 块 |
+| `LatencySamples` | `virtual int` | 默认 `0`；上报给宿主的延迟（样本），对应 `getLatencySamples` |
+| `TailSamples` | `virtual int` | 默认 `0`；尾音长度，返回负值表示无限尾音（`kInfiniteTail`） |
+| `NotifyLatencyChanged` | `protected void NotifyLatencyChanged()` | 运行期延迟变化后通知宿主重读（`restartComponent`） |
 | `DeclareParameters` | `virtual IReadOnlyList<ParameterDescriptor>` | 由生成器实现 |
 | `BindParameters` | `virtual void BindParameters()` | 由生成器实现 |
 
 一个 VST3 实例对应一个插件对象。除 `Process` 外，其余回调均在宿主主线程执行。
+
+### 延迟与尾音
+
+`LatencySamples` 是插件从输入到输出的额外延迟，宿主读到后会对该轨道做补偿。做块处理的插件（STFT、FFT 卷积、前瞻压缩）返回 hop 或帧长：
+
+```csharp
+public override int LatencySamples => FftSize;
+public override int TailSamples => FftSize;
+```
+
+宿主在 `setupProcessing` 之后读取一次。若延迟在运行期变化（例如 FFT 帧长跟着参数走），改完之后调用 `NotifyLatencyChanged()`，框架会调 `IComponentHandler::restartComponent(kLatencyChanged)`，宿主随即重新查询。`TailSamples` 返回负值表示无限尾音，对应 `kInfiniteTail`。低层 `AudioProcessor` 用同名的两个虚拟属性提供同样的信息。
 
 ### AudioContext
 

@@ -113,6 +113,18 @@ public abstract unsafe class AudioProcessor
     /// </summary>
     public virtual bool SupportsDoublePrecision => false;
 
+    /// <summary>
+    /// Delay this processor adds between input and output, in samples. Reported through
+    /// <c>IAudioProcessor::getLatencySamples</c>.
+    /// </summary>
+    public virtual int LatencySamples => 0;
+
+    /// <summary>
+    /// Signal the processor keeps producing after the input goes silent, in samples.
+    /// A negative value means an endless tail (VST3 <c>kInfiniteTail</c>).
+    /// </summary>
+    public virtual int TailSamples => 0;
+
     public virtual void SetupProcessing(double sampleRate, int maxBlockSize)
     {
     }

@@ -38,6 +38,18 @@ public static class ProcessModes
     public const int Offline = 2;
 }
 
+/// <summary>Flags for <c>IComponentHandler::restartComponent</c>.</summary>
+public static class RestartFlags
+{
+    public const int ParamValuesChanged = 1 << 0;
+    public const int ParamTitlesChanged = 1 << 1;
+    public const int LatencyChanged = 1 << 2;
+    public const int MidiCCAssignmentChanged = 1 << 3;
+    public const int NoteExpressionChanged = 1 << 4;
+    public const int IoChanged = 1 << 5;
+    public const int ParamIdMappingChanged = 1 << 6;
+}
+
 public static class ParameterFlags
 {
     public const int CanAutomate = 1 << 0;

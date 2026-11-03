@@ -70,10 +70,24 @@
 | `Parameters` | `protected ParameterCollection Parameters { get; }` | Parameters for this instance |
 | `SampleSize` | `AudioSampleSize` | Format selected by the host for the current setup |
 | `SupportsDoublePrecision` | `virtual bool` | `false`; return `true` to accept 64-bit blocks |
+| `LatencySamples` | `virtual int` | `0`; delay reported to the host in samples (`getLatencySamples`) |
+| `TailSamples` | `virtual int` | `0`; tail length, negative means an endless tail (`kInfiniteTail`) |
+| `NotifyLatencyChanged` | `protected void NotifyLatencyChanged()` | Asks the host to re-read latency after a runtime change |
 | `DeclareParameters` | `virtual IReadOnlyList<ParameterDescriptor>` | Implemented by the generator |
 | `BindParameters` | `virtual void BindParameters()` | Implemented by the generator |
 
 One VST3 instance corresponds to one plugin object. All callbacks except `Process` run on the host's main thread.
+
+### Latency and tail
+
+`LatencySamples` is the extra delay between input and output; the host compensates the track with it. Block-processing plugins (STFT, FFT convolution, look-ahead) return their hop or frame length:
+
+```csharp
+public override int LatencySamples => FftSize;
+public override int TailSamples => FftSize;
+```
+
+The host reads it once after `setupProcessing`. If latency changes at runtime — a frame size driven by a parameter, say — call `NotifyLatencyChanged()` afterwards: the framework calls `IComponentHandler::restartComponent(kLatencyChanged)` and the host queries again. A negative `TailSamples` means an endless tail (`kInfiniteTail`). The low-level `AudioProcessor` exposes the same two virtual properties.
 
 ### AudioContext
 

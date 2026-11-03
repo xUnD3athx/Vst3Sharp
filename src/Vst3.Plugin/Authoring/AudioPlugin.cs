@@ -6,6 +6,8 @@ namespace Vst3;
 /// <summary>Author-facing plugin base class. Implement <see cref="Process"/> and declare parameters with attributes.</summary>
 public abstract class AudioPlugin
 {
+    private Action? _notifyLatencyChanged;
+
     internal ParameterCollection ParameterStore { get; private set; } = null!;
 
     protected ParameterCollection Parameters => ParameterStore;
@@ -23,6 +25,24 @@ public abstract class AudioPlugin
     /// 64-bit path. Calling the 32-bit accessors in a 64-bit block returns empty buffers.
     /// </remarks>
     public virtual bool SupportsDoublePrecision => false;
+
+    /// <summary>
+    /// Delay the plugin adds between input and output, in samples. Reported to the host through
+    /// <c>IAudioProcessor::getLatencySamples</c>, which uses it to compensate the track.
+    /// Block-based DSP (STFT, FFT convolution, look-ahead) returns its hop or frame length here.
+    /// </summary>
+    /// <remarks>
+    /// The host reads this after <see cref="OnSetup"/> and after any
+    /// <see cref="NotifyLatencyChanged"/>. Return the value the plugin currently runs with,
+    /// not the one it was constructed with.
+    /// </remarks>
+    public virtual int LatencySamples => 0;
+
+    /// <summary>
+    /// Length of the signal the plugin keeps producing after the input goes silent, in samples.
+    /// Return a negative value for an endless tail (VST3 <c>kInfiniteTail</c>).
+    /// </summary>
+    public virtual int TailSamples => 0;
 
     protected abstract void Process(AudioContext context);
 
@@ -49,8 +69,16 @@ public abstract class AudioPlugin
 
     protected void Bind(int index, FloatParameter parameter) => parameter.Attach(ParameterStore, index);
 
-    internal void Initialize(ParameterCollection parameters)
+    /// <summary>
+    /// Tells the host to re-read <see cref="LatencySamples"/> after it changed at runtime.
+    /// Calls <c>IComponentHandler::restartComponent(kLatencyChanged)</c>; a no-op before the host
+    /// has supplied a handler.
+    /// </summary>
+    protected void NotifyLatencyChanged() => _notifyLatencyChanged?.Invoke();
+
+    internal void Initialize(ParameterCollection parameters, Action? notifyLatencyChanged)
     {
+        _notifyLatencyChanged = notifyLatencyChanged;
         ParameterStore = parameters;
         BindParameters();
     }
