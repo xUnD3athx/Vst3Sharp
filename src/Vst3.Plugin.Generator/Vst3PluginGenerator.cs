@@ -20,7 +20,7 @@ public sealed class Vst3PluginGenerator : IIncrementalGenerator
     private const string ParameterAttributeName = "Vst3.ParameterAttribute";
     private const string PluginBaseTypeName = "Vst3.AudioPlugin";
     private const string ParameterTypeName = "Vst3.FloatParameter";
-    private const string EditorFactoryTypeName = "Vst3.Editor.ImGuiEditorFactory";
+    private const string EditorFactoryTypeName = "Vst3.Editor.EditorFactory";
 
     private static readonly DiagnosticDescriptor MultiplePlugins = new(
         "VST3001",

@@ -86,9 +86,9 @@ internal static class PluginEmitter
         };
 
         if (model.EditorType is not null)
-            arguments.Add("ViewFactory: new global::Vst3.Editor.ImGuiEditorFactory<" + model.EditorType + ">()");
+            arguments.Add("ViewFactory: new global::Vst3.Editor.EditorFactory<" + model.EditorType + ">()");
         else if (hasEditor)
-            arguments.Add("ViewFactory: new global::Vst3.Editor.ImGuiEditorFactory()");
+            arguments.Add("ViewFactory: new global::Vst3.Editor.EditorFactory()");
 
         Line(sb, indent, "public static unsafe class Vst3Module");
         Line(sb, indent, "{");

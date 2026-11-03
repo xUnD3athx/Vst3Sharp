@@ -17,6 +17,7 @@ public sealed class SineSynthEditor : EditorView
     public override void OnRender(UiCanvas ui)
     {
         ui.Rect(0, 0, ui.Width, ui.Height, new UiColor(22, 22, 26));
+        ui.Shadow(16, 16, ui.Width - 32, ui.Height - 32, 10, 0, 10, 14, new UiColor(0, 0, 0, 230));
         ui.RoundRect(16, 16, ui.Width - 32, ui.Height - 32, 10, new UiColor(32, 32, 38));
         ui.RectOutline(16, 16, ui.Width - 32, ui.Height - 32, new UiColor(70, 70, 84), 2, 10);
 

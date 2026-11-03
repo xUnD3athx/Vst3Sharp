@@ -1,6 +1,6 @@
 namespace Vst3.Editor;
 
-/// <summary>Straight RGBA color; converted to ImGui's ABGR on the way to the draw list.</summary>
+/// <summary>Straight RGBA color; converted to Skia's color on the way to the canvas.</summary>
 public readonly struct UiColor
 {
     public UiColor(byte r, byte g, byte b, byte a = 255)
@@ -19,5 +19,5 @@ public readonly struct UiColor
 
     public byte A { get; }
 
-    internal uint ToPacked() => (uint)((A << 24) | (B << 16) | (G << 8) | R);
+    internal SkiaSharp.SKColor ToColor() => new(R, G, B, A);
 }

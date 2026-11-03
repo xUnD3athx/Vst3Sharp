@@ -15,9 +15,9 @@
 
 ## 编辑器
 
-- 默认使用随包 Noto Sans（拉丁）与 Noto Sans SC 子集（中文，按 `GlyphRange` 合并）；仍可通过 `EditorFont` 换成任意 TTF/OTF/TTC 或关闭随包字体回到位图字体。文本颜色沿用字体图集原色，无主题。
-- DPI 缩放已支持：视图实现 `IPlugViewContentScaleSupport`（宿主倍率优先），否则按 `GetDpiForWindow` 取窗口 DPI；编辑器内部使用逻辑单位，字体图集按倍率重建。窗口尺寸仍固定（`canResize` 返回 false），缩放只随 DPI 与宿主倍率变化。
-- 中文字集只覆盖 ImGui `ChineseSimplified` 的 2500 常用字，不含韩文与全部 CJK 扩展字。
+- 默认使用随包 Noto Sans（拉丁）与 Noto Sans SC（中文）；`EditorFont` 可换成任意 TTF/OTF/TTC，或关闭随包字体改用系统字体。没有主题系统，颜色逐次传给 `UiCanvas`。
+- DPI 缩放已支持：视图实现 `IPlugViewContentScaleSupport`（宿主倍率优先），否则按 `GetDpiForWindow` 取窗口 DPI；编辑器内部使用逻辑单位，倍率作为画布变换应用。窗口尺寸仍固定（`canResize` 返回 false），缩放只随 DPI 与宿主倍率变化。
+- 绘制原语只有矩形、圆角矩形、描边、圆、线、文字、圆角投影与矩形裁剪；没有渐变、路径、图片，也没有图层与变换栈。
 - IME 未实现。
 
 ## 平台与工具链

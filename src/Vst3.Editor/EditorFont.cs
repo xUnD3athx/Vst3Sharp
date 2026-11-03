@@ -1,9 +1,9 @@
 using System.Buffers.Binary;
-using ImGuiNET;
+using SkiaSharp;
 
 namespace Vst3.Editor;
 
-/// <summary>Glyph ranges baked into the ImGui font atlas.</summary>
+/// <summary>Glyph coverage requested for the editor font.</summary>
 public enum EditorGlyphRange
 {
     Default,
@@ -22,7 +22,7 @@ public enum EditorGlyphRange
 /// Process-wide TrueType/OpenType font selection for plugin editors.
 /// Set this before the first editor is opened. By default the fonts bundled in
 /// <c>Fonts/</c> next to the plugin module are used; a missing or invalid file falls back
-/// to the built-in bitmap font. Relative paths resolve against the plugin module directory.
+/// to the system font. Relative paths resolve against the plugin module directory.
 /// </summary>
 public static class EditorFont
 {
@@ -45,17 +45,19 @@ public static class EditorFont
     /// <summary>Face index inside a .ttc collection; 0 for single-face fonts.</summary>
     public static int FaceIndex { get; set; }
 
-    /// <summary>
-    /// Font size in logical (device-independent) pixels. The atlas is baked at this size times
-    /// the editor's DPI/zoom factor and rebuilt when that factor changes.
-    /// </summary>
+    /// <summary>Font size in logical (device-independent) pixels; the canvas applies the DPI factor.</summary>
     public static float PixelSize { get; set; } = DefaultPixelSize;
 
+    /// <summary>
+    /// Requested glyph coverage. Skia renders glyphs on demand instead of baking an atlas, so this
+    /// only decides which bundled face is picked: a CJK range selects Noto Sans SC, which also
+    /// covers Latin.
+    /// </summary>
     public static EditorGlyphRange GlyphRange { get; set; } = EditorGlyphRange.Default;
 
     /// <summary>
     /// Use the bundled Noto Sans/Noto Sans SC files when <see cref="FilePath"/> is not set.
-    /// Disable to fall back to ImGui's built-in bitmap font.
+    /// Disable to fall back to the system font.
     /// </summary>
     public static bool UseBundledFont { get; set; } = true;
 
@@ -82,56 +84,48 @@ public static class EditorFont
         UseBundledFont = true;
     }
 
-    internal static unsafe bool TryAdd(ImFontAtlasPtr fonts, float scale = 1.0f)
+    /// <summary>
+    /// Resolves the face to render with: configured file, then the bundled face for the requested
+    /// range, then the system default. <paramref name="owned"/> reports whether the caller must
+    /// dispose the result.
+    /// </summary>
+    internal static SKTypeface LoadTypeface(out bool owned)
     {
+        SKTypeface? typeface = TryLoad(ResolveConfiguredPath(), Math.Max(0, FaceIndex), out owned);
+        if (typeface != null)
+            return typeface;
+
         EditorGlyphRange range = ResolveGlyphRange();
-        float size = ScaledSize(scale);
-        IntPtr ranges = SelectRanges(fonts, range);
+        string? bundled = UseBundledFont
+            ? FindBundledFont(IsCjkRange(range) ? BundledCjkFont : BundledUiFont)
+            : null;
 
-        string? configured = ResolveConfiguredPath();
-        string? primary = configured ?? (UseBundledFont ? FindBundledFont(BundledUiFont) : null);
-        if (primary is null || !LooksLikeFontFile(primary))
-            return false;
+        typeface = TryLoad(bundled, 0, out owned);
+        if (typeface != null)
+            return typeface;
 
-        if (!AddFont(fonts, primary, size, ranges, Math.Max(0, FaceIndex), merge: false))
-            return false;
-
-        // The Latin font has no CJK glyphs: merge the bundled subset for CJK ranges.
-        // Explicitly configured fonts may already cover these code points; duplicates are skipped.
-        string? cjk = UseBundledFont ? FindBundledFont(BundledCjkFont) : null;
-        if (cjk is not null && IsCjkRange(range) && !IsSameFile(primary, cjk))
-            AddFont(fonts, cjk, size, ranges, faceIndex: 0, merge: true);
-
-        return true;
+        owned = false;
+        return SKTypeface.Default;
     }
 
-    private static unsafe bool AddFont(
-        ImFontAtlasPtr fonts,
-        string path,
-        float size,
-        IntPtr ranges,
-        int faceIndex,
-        bool merge)
+    private static SKTypeface? TryLoad(string? path, int faceIndex, out bool owned)
     {
-        ImFontConfigPtr config = ImGuiNative.ImFontConfig_ImFontConfig();
+        owned = false;
+        if (path is null || !LooksLikeFontFile(path))
+            return null;
+
         try
         {
-            config.FontNo = faceIndex;
-            config.OversampleH = 2;
-            config.OversampleV = 1;
-            config.PixelSnapH = false;
-            config.MergeMode = merge;
+            SKTypeface? typeface = SKTypeface.FromFile(path, faceIndex);
+            if (typeface is null)
+                return null;
 
-            ImFontPtr font = fonts.AddFontFromFileTTF(path, size, config, ranges);
-            return font.NativePtr != null;
+            owned = true;
+            return typeface;
         }
         catch
         {
-            return false;
-        }
-        finally
-        {
-            ImGuiNative.ImFontConfig_destroy(config);
+            return null;
         }
     }
 
@@ -141,21 +135,6 @@ public static class EditorFont
         EditorGlyphRange.Japanese or
         EditorGlyphRange.Korean;
 
-    private static bool IsSameFile(string left, string right)
-    {
-        try
-        {
-            return string.Equals(
-                Path.GetFullPath(left),
-                Path.GetFullPath(right),
-                StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     private static EditorGlyphRange ResolveGlyphRange()
     {
         string? name = Environment.GetEnvironmentVariable(FontRangeVariable);
@@ -164,16 +143,6 @@ public static class EditorFont
             ? range
             : GlyphRange;
     }
-
-    /// <summary>Atlas pixel size for a content scale, kept in a range stb_truetype can bake.</summary>
-    private static float ScaledSize(float scale)
-    {
-        float factor = scale >= 0.25f && scale <= 4.0f ? scale : 1.0f;
-        return Math.Clamp(NormalizeSize(PixelSize) * factor, 8.0f, 256.0f);
-    }
-
-    private static float NormalizeSize(float size) =>
-        size >= 8.0f && size <= 128.0f ? size : DefaultPixelSize;
 
     private static string? ResolveConfiguredPath()
     {
@@ -204,10 +173,10 @@ public static class EditorFont
     }
 
     /// <summary>
-    /// stb_truetype asserts on malformed input, which would take the host down with it.
-    /// Check the container header and let unsupported files fall back to the bitmap font.
+    /// Skia parses the container itself; check the header first so an unsupported file falls back
+    /// to the system font instead of reaching the parser.
     /// </summary>
-    private static unsafe bool LooksLikeFontFile(string path)
+    private static bool LooksLikeFontFile(string path)
     {
         string extension = Path.GetExtension(path);
         if (!extension.Equals(".ttf", StringComparison.OrdinalIgnoreCase) &&
@@ -233,18 +202,4 @@ public static class EditorFont
             return false;
         }
     }
-
-    private static IntPtr SelectRanges(ImFontAtlasPtr fonts, EditorGlyphRange range) => range switch
-    {
-        EditorGlyphRange.Latin => fonts.GetGlyphRangesDefault(),
-        EditorGlyphRange.Greek => fonts.GetGlyphRangesGreek(),
-        EditorGlyphRange.Cyrillic => fonts.GetGlyphRangesCyrillic(),
-        EditorGlyphRange.ChineseSimplified => fonts.GetGlyphRangesChineseSimplifiedCommon(),
-        EditorGlyphRange.ChineseFull => fonts.GetGlyphRangesChineseFull(),
-        EditorGlyphRange.Japanese => fonts.GetGlyphRangesJapanese(),
-        EditorGlyphRange.Korean => fonts.GetGlyphRangesKorean(),
-        EditorGlyphRange.Thai => fonts.GetGlyphRangesThai(),
-        EditorGlyphRange.Vietnamese => fonts.GetGlyphRangesVietnamese(),
-        _ => fonts.GetGlyphRangesDefault(),
-    };
 }

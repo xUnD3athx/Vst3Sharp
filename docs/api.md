@@ -30,7 +30,7 @@
 | --- | --- | --- |
 | `Vst3` | Author API: `AudioPlugin`, `AudioContext`, `FloatParameter`, `MidiEvent`, attributes | Writing plugins |
 | `Vst3.Plugin` | Framework internals: `AudioProcessor`, `PluginDescriptor`, `ParameterCollection` | Bypassing the generator, or using the lower-level base class directly |
-| `Vst3.Editor` | Editor: `EditorView`, `UiCanvas`, input types (`Vst3.Editor.ImGui` package) | Custom interfaces |
+| `Vst3.Editor` | Editor: `EditorView`, `UiCanvas`, input types (`Vst3.Editor` assembly) | Custom interfaces |
 | `Vst3.Interop` | Raw VST3 ABI: structs, vtables, result codes | Implementing VST3 interfaces directly |
 
 ## Type overview
@@ -243,7 +243,7 @@ The generator produces `DeclareParameters` and `BindParameters` for the `partial
 
 - `Vst3Module` exports `GetPluginFactory`, `InitDll`, and `ExitDll`.
 - The class GUID is the first 16 bytes of `SHA-256("Vst3Sharp/" + Vendor + "/" + Name)`; changing `Vendor` or `Name` changes the GUID.
-- With a reference to `Vst3.Editor.ImGui`, the default panel is attached automatically; `Editor = typeof(...)` selects the custom editor instead.
+- With a reference to `Vst3.Editor`, the default panel is attached automatically; `Editor = typeof(...)` selects the custom editor instead.
 - Parameter IDs follow field declaration order.
 
 Diagnostics:
@@ -313,15 +313,15 @@ Everything the editor sees is in **logical units** (device-independent pixels):
 | `UiPointerEvent`, `UiWheelEvent`, `UiInput` positions | logical |
 | `UiCanvas` arguments, `Width` / `Height`, `MeasureText` | logical |
 | `UiCanvas.Text(size)` | logical; 0 uses the current font size |
-| `EditorFont.PixelSize` | logical; the atlas is baked at `PixelSize × scale` |
+| `EditorFont.PixelSize` | logical; used directly as the font size |
 
-One layout therefore renders correctly at 100 %, 150 %, 200 %, or a host zoom factor. The framework maps logical units to physical pixels and rebuilds the font atlas when the factor changes, so text is re-rasterised instead of stretched. `UiCanvas.Scale` exposes the factor for the rare cases that need it; sizes exchanged with the host (`getSize`, `onSize`) stay physical pixels.
+One layout therefore renders correctly at 100 %, 150 %, 200 %, or a host zoom factor. The framework maps logical units to physical pixels by applying the factor as a canvas transform, so text and geometry are rasterised at device resolution instead of being stretched. `UiCanvas.Scale` exposes the factor for the rare cases that need it; sizes exchanged with the host (`getSize`, `onSize`) stay physical pixels.
 
 For offline snapshots, the `VST3SHARP_EDITOR_SCALE` environment variable forces the factor and skips the DPI query (for example `1.5`).
 
 ### EditorFont
 
-The editor uses the bundled **Noto Sans** (`Fonts/NotoSans-Regular.ttf`) by default; CJK ranges also merge the bundled **Noto Sans SC** subset (`Fonts/NotoSansSC-Regular.ttf`). Both are SIL OFL 1.1 and may ship with the plugin. To pick another file, size, or range, configure it before the first editor opens:
+The editor uses the bundled **Noto Sans** (`Fonts/NotoSans-Regular.ttf`) by default; CJK ranges select the bundled **Noto Sans SC** (`Fonts/NotoSansSC-Regular.ttf`) instead, which also covers Latin. Both are SIL OFL 1.1 and may ship with the plugin. To pick another file, size, or range, configure it before the first editor opens:
 
 ```csharp
 using Vst3.Editor;
@@ -339,22 +339,22 @@ static GainPlugin()
 | --- | --- |
 | `UseFile(path, pixelSize = 16, glyphRange = Default, faceIndex = 0)` | Selects a font file and sets size, glyph range, and TTC face index |
 | `FilePath` | Font path; relative paths resolve against the plugin module directory; empty uses the bundled fonts |
-| `PixelSize` | Base size in logical pixels; the atlas is baked at `PixelSize × content scale`; defaults to 16 |
-| `GlyphRange` | `EditorGlyphRange`: `Default`, `Latin`, `Greek`, `Cyrillic`, `ChineseSimplified`, `ChineseFull`, `Japanese`, `Korean`, `Thai`, `Vietnamese` |
+| `PixelSize` | Base size in logical pixels; defaults to 16 |
+| `GlyphRange` | `EditorGlyphRange`: `Default`, `Latin`, `Greek`, `Cyrillic`, `ChineseSimplified`, `ChineseFull`, `Japanese`, `Korean`, `Thai`, `Vietnamese`; selects which bundled face is loaded |
 | `FaceIndex` | Face index inside a TTC collection; 0 for single-face files |
-| `UseBundledFont` | Whether to use the bundled fonts when `FilePath` is unset; defaults to `true`; set `false` for ImGui's built-in bitmap font |
+| `UseBundledFont` | Whether to use the bundled fonts when `FilePath` is unset; defaults to `true`; set `false` to use the system font |
 | `Reset()` | Restores the defaults: bundled fonts, 16 px, `Default` range |
 
-- An explicitly configured file that is missing, has an unsupported extension, or has an invalid header falls back to the bitmap font instead of bringing the host down; the same applies when the bundled fonts are absent.
-- CJK ranges merge the Noto Sans SC subset, which contains ImGui's `ChineseSimplified` set (2500 common hanzi plus punctuation and kana). Hangul and the full CJK extensions are not included.
-- Prefer `ChineseSimplified` (atlas around 1024×1024); `ChineseFull` requests more code points, but characters outside the subset still render as `?`.
+- An explicitly configured file that is missing, has an unsupported extension, or has an invalid header falls back to the system font instead of bringing the host down; the same applies when the bundled fonts are absent.
+- `EditorGlyphRange` no longer limits what can be drawn: Skia rasterises glyphs on demand, so any character the face carries renders. The range only decides which bundled face is loaded — a CJK range picks the Noto Sans SC file.
+- Characters the loaded face does not carry render as blank boxes; use `UseFile` with a font that covers them.
 - Fonts ship with the plugin: the `Fonts/` directory (including the `OFL-*.txt` licenses) is copied into the `.vst3` bundle, along with any `.ttf` / `.otf` / `.ttc` files in the publish root.
 - Licensing: Noto Sans © Google LLC, Noto Sans SC © Adobe, both SIL OFL 1.1. The Reserved Font Name is `Source`; the subsets do not use it.
 - Offline diagnostics: the `VST3SHARP_FONT` environment variable overrides the path, and `VST3SHARP_FONT_RANGE` overrides the glyph range (for example `ChineseSimplified`).
 
 ### UiCanvas
 
-Valid only inside `OnRender`; coordinates and sizes are logical (device-independent) units, converted to physical pixels with the current DPI/zoom factor.
+Valid only inside `OnRender`; coordinates and sizes are logical (device-independent) units. The canvas already carries the DPI/zoom transform, so values are passed through untouched.
 
 | Method | Signature |
 | --- | --- |
@@ -365,9 +365,10 @@ Valid only inside `OnRender`; coordinates and sizes are logical (device-independ
 | `RectOutline` | `RectOutline(x, y, width, height, UiColor, thickness = 1, radius = 0)` |
 | `Circle` | `Circle(centerX, centerY, radius, UiColor, filled = true)` |
 | `Line` | `Line(x1, y1, x2, y2, UiColor, thickness = 1)` |
-| `Text` | `Text(x, y, string, UiColor, size = 0)`; `size` 0 uses the default font size |
-| `MeasureText` | `Vector2 MeasureText(string, size = 0)` |
-| `PushClip` / `PopClip` | `PushClip(x, y, width, height)` / `PopClip()` |
+| `Shadow` | `Shadow(x, y, width, height, radius, offsetX, offsetY, sigma, UiColor)`; draws only the shadow, so call it before the shape; `sigma` is the Gaussian sigma, roughly half the visual blur |
+| `Text` | `Text(x, y, string, UiColor, size = 0)`; `y` is the top of the text box, not the baseline |
+| `MeasureText` | `Vector2 MeasureText(string, size = 0)`; returns width and the face's line height |
+| `PushClip` / `PopClip` | `PushClip(x, y, width, height)` / `PopClip()`; nests |
 
 ### Input
 

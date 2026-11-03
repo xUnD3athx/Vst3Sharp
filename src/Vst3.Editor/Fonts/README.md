@@ -1,6 +1,6 @@
 # Bundled editor fonts
 
-These files are the default fonts for `Vst3.Editor.ImGui`. Both are licensed under the
+These files are the default fonts for `Vst3.Editor`. Both are licensed under the
 SIL Open Font License 1.1 and may be redistributed with the plugin.
 
 | File | Purpose | Upstream |
@@ -8,13 +8,12 @@ SIL Open Font License 1.1 and may be redistributed with the plugin.
 | `NotoSans-Regular.ttf` | Latin, Greek, Cyrillic, Thai and Vietnamese UI text | [Noto Sans](https://github.com/googlefonts/noto-fonts), `hinted/ttf/NotoSans/NotoSans-Regular.ttf` |
 | `NotoSansSC-Regular.ttf` | Simplified Chinese (common 2500 characters + CJK punctuation/kana) | [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc), variable font instantiated at `wght=400` |
 
-Both files are subsets: only the code points that `EditorGlyphRange` can request are kept.
-Unicode coverage is therefore limited to the ImGui glyph ranges, and characters outside them
-render as `?`.
+Both files are subsets. Skia rasterises glyphs on demand, so anything the face carries will draw;
+characters outside these subsets render as empty boxes.
 
 - `NotoSans-Regular.ttf` covers Latin, Latin Extended, Greek, Cyrillic, Thai, Vietnamese and
   general punctuation.
-- `NotoSansSC-Regular.ttf` covers ImGui's `ChineseSimplified` range: 0x0020-0x00FF,
+- `NotoSansSC-Regular.ttf` covers the Simplified Chinese set: 0x0020-0x00FF,
   0x2000-0x206F, 0x3000-0x30FF, 0x31F0-0x31FF, 0xFF00-0xFFEF plus the 2500 common hanzi.
   It does not contain Hangul or the full CJK block.
 
@@ -34,8 +33,7 @@ python -m fontTools.subset NotoSansSC-Regular.ttf \
   --no-hinting --name-IDs=0,1,2,3,4,5,6,13,14 --layout-features=kern,liga
 ```
 
-`cjk-unicodes.txt` is generated from ImGui's `ImFontAtlas::GetGlyphRangesChineseSimplifiedCommon()`
-in `imgui_draw.cpp` (base ranges plus the 2500 accumulative hanzi offsets).
+`cjk-unicodes.txt` lists the code points above: the four base ranges plus the 2500 common hanzi.
 
 ## Licensing
 

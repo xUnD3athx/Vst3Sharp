@@ -1,22 +1,24 @@
 using System;
 using System.Numerics;
-using ImGuiNET;
+using SkiaSharp;
 
 namespace Vst3.Editor;
 
 /// <summary>
-/// Thin drawing surface over ImGui's draw list. Valid only inside <see cref="EditorView.OnRender"/>.
-/// All coordinates and sizes are logical (device-independent) units; the canvas converts them to
-/// physical pixels with the editor's DPI/zoom factor.
+/// Drawing surface handed to <see cref="EditorView.OnRender"/>. All coordinates and sizes are
+/// logical (device-independent) units: the canvas carries the DPI/zoom transform, so authors never
+/// deal with scaling themselves. Valid only inside <c>OnRender</c>.
 /// </summary>
-public readonly unsafe ref struct UiCanvas
+public readonly ref struct UiCanvas
 {
-    private readonly ImDrawListPtr _drawList;
+    private readonly SKCanvas _canvas;
+    private readonly UiPaints _paints;
     private readonly float _scale;
 
-    internal UiCanvas(ImDrawListPtr drawList, float width, float height, float scale)
+    internal UiCanvas(SKCanvas canvas, UiPaints paints, float width, float height, float scale)
     {
-        _drawList = drawList;
+        _canvas = canvas;
+        _paints = paints;
         Width = width;
         Height = height;
         _scale = scale > 0.0f ? scale : 1.0f;
@@ -31,12 +33,18 @@ public readonly unsafe ref struct UiCanvas
     /// <summary>Physical pixels per logical unit: DPI factor times host zoom.</summary>
     public float Scale => _scale;
 
-    public void Rect(float x, float y, float width, float height, UiColor color) =>
-        _drawList.AddRectFilled(Point(x, y), Point(x + width, y + height), color.ToPacked());
+    public void Rect(float x, float y, float width, float height, UiColor color)
+    {
+        _paints.Fill.Color = color.ToColor();
+        _canvas.DrawRect(x, y, width, height, _paints.Fill);
+    }
 
-    public void RoundRect(float x, float y, float width, float height, float radius, UiColor color) =>
-        _drawList.AddRectFilled(
-            Point(x, y), Point(x + width, y + height), color.ToPacked(), radius * _scale);
+    public void RoundRect(float x, float y, float width, float height, float radius, UiColor color)
+    {
+        _paints.Fill.Color = color.ToColor();
+        float r = MathF.Max(0.0f, radius);
+        _canvas.DrawRoundRect(new SKRect(x, y, x + width, y + height), r, r, _paints.Fill);
+    }
 
     public void RectOutline(
         float x,
@@ -45,48 +53,101 @@ public readonly unsafe ref struct UiCanvas
         float height,
         UiColor color,
         float thickness = 1.0f,
-        float radius = 0.0f) =>
-        _drawList.AddRect(
-            Point(x, y),
-            Point(x + width, y + height),
-            color.ToPacked(),
-            MathF.Max(0.0f, radius * _scale),
-            ImDrawFlags.None,
-            thickness * _scale);
+        float radius = 0.0f)
+    {
+        _paints.Stroke.Color = color.ToColor();
+        _paints.Stroke.StrokeWidth = thickness;
+
+        var rect = new SKRect(x, y, x + width, y + height);
+        float r = MathF.Max(0.0f, radius);
+        if (r > 0.0f)
+            _canvas.DrawRoundRect(rect, r, r, _paints.Stroke);
+        else
+            _canvas.DrawRect(rect, _paints.Stroke);
+    }
 
     public void Circle(float centerX, float centerY, float radius, UiColor color, bool filled = true)
     {
-        var center = Point(centerX, centerY);
-        float scaledRadius = radius * _scale;
         if (filled)
-            _drawList.AddCircleFilled(center, scaledRadius, color.ToPacked());
-        else
-            _drawList.AddCircle(center, scaledRadius, color.ToPacked());
+        {
+            _paints.Fill.Color = color.ToColor();
+            _canvas.DrawCircle(centerX, centerY, radius, _paints.Fill);
+            return;
+        }
+
+        _paints.Stroke.Color = color.ToColor();
+        _paints.Stroke.StrokeWidth = 1.0f;
+        _canvas.DrawCircle(centerX, centerY, radius, _paints.Stroke);
     }
 
-    public void Line(float x1, float y1, float x2, float y2, UiColor color, float thickness = 1.0f) =>
-        _drawList.AddLine(Point(x1, y1), Point(x2, y2), color.ToPacked(), thickness * _scale);
+    public void Line(float x1, float y1, float x2, float y2, UiColor color, float thickness = 1.0f)
+    {
+        _paints.Stroke.Color = color.ToColor();
+        _paints.Stroke.StrokeWidth = thickness;
+        _canvas.DrawLine(x1, y1, x2, y2, _paints.Stroke);
+    }
+
+    /// <summary>
+    /// Draws a soft drop shadow for a rounded rectangle and nothing else: call this before the
+    /// shape itself. <paramref name="sigma"/> is the Gaussian sigma, roughly half the visual blur.
+    /// </summary>
+    public void Shadow(
+        float x,
+        float y,
+        float width,
+        float height,
+        float radius,
+        float offsetX,
+        float offsetY,
+        float sigma,
+        UiColor color)
+    {
+        if (sigma <= 0.0f)
+            return;
+
+        using SKImageFilter filter = SKImageFilter.CreateDropShadowOnly(
+            offsetX, offsetY, sigma, sigma, color.ToColor());
+        using var paint = new SKPaint { ImageFilter = filter };
+
+        _canvas.SaveLayer(paint);
+
+        _paints.Fill.Color = SKColors.Black;
+        float r = MathF.Max(0.0f, radius);
+
+        // DropShadowOnly discards the source, so the fill colour never reaches the screen.
+        _canvas.DrawRoundRect(new SKRect(x, y, x + width, y + height), r, r, _paints.Fill);
+
+        _canvas.Restore();
+    }
 
     /// <param name="size">Logical font size; 0 uses the configured editor font size.</param>
+    /// <remarks><paramref name="y"/> is the top of the text box, not the baseline.</remarks>
     public void Text(float x, float y, string text, UiColor color, float size = 0.0f)
     {
-        ImFontPtr font = ImGui.GetFont();
-        float fontSize = size > 0.0f ? size * _scale : ImGui.GetFontSize();
-        _drawList.AddText(font, fontSize, Point(x, y), color.ToPacked(), text);
+        if (string.IsNullOrEmpty(text))
+            return;
+
+        SKFont font = _paints.Font(size > 0.0f ? size : EditorFont.PixelSize);
+        _paints.TextPaint.Color = color.ToColor();
+        _canvas.DrawText(text, x, y - font.Metrics.Ascent, font, _paints.TextPaint);
     }
 
     /// <returns>Logical size of the text, independent of the current scale.</returns>
     public Vector2 MeasureText(string text, float size = 0.0f)
     {
-        ImFontPtr font = ImGui.GetFont();
-        float fontSize = size > 0.0f ? size * _scale : ImGui.GetFontSize();
-        return font.CalcTextSizeA(fontSize, float.MaxValue, 0.0f, text) / _scale;
+        if (string.IsNullOrEmpty(text))
+            return Vector2.Zero;
+
+        SKFont font = _paints.Font(size > 0.0f ? size : EditorFont.PixelSize);
+        SKFontMetrics metrics = font.Metrics;
+        return new Vector2(font.MeasureText(text), metrics.Descent - metrics.Ascent);
     }
 
-    public void PushClip(float x, float y, float width, float height) =>
-        _drawList.PushClipRect(Point(x, y), Point(x + width, y + height), true);
+    public void PushClip(float x, float y, float width, float height)
+    {
+        _canvas.Save();
+        _canvas.ClipRect(new SKRect(x, y, x + width, y + height), SKClipOperation.Intersect, antialias: false);
+    }
 
-    public void PopClip() => _drawList.PopClipRect();
-
-    private Vector2 Point(float x, float y) => new(x * _scale, y * _scale);
+    public void PopClip() => _canvas.Restore();
 }

@@ -1,17 +1,14 @@
-using System.Diagnostics;
 using System.Globalization;
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using ImGuiNET;
 using Vst3.Interop;
 using Vst3.Plugin;
 
 
 namespace Vst3.Editor;
 
-/// <summary>Native <c>IPlugView</c> implementation: child HWND + ImGui + Skia software renderer.</summary>
-internal unsafe sealed class ImGuiPlugView : ComObject
+/// <summary>Native <c>IPlugView</c> implementation: child HWND + Skia software renderer.</summary>
+internal unsafe sealed class PlugView : ComObject
 {
     private const int VtableSlots = 15;
     private const int TimerId = 1;
@@ -39,15 +36,13 @@ internal unsafe sealed class ImGuiPlugView : ComObject
     private nint _hwnd;
     private nint _frame;
     private GCHandle _windowHandle;
-    private nint _imguiContext;
     private SkiaRenderer? _renderer;
-    private long _lastTick;
     private string? _snapshotPath;
     private bool _snapshotTaken;
 
     private UiInput Input => _editorView.Input;
 
-    static ImGuiPlugView()
+    static PlugView()
     {
         NativeLibraryBootstrap.Ensure();
 
@@ -80,7 +75,7 @@ internal unsafe sealed class ImGuiPlugView : ComObject
         });
     }
 
-    private ImGuiPlugView(PluginViewContext context, EditorView editorView)
+    private PlugView(PluginViewContext context, EditorView editorView)
     {
         _context = context;
         _editorView = editorView;
@@ -93,7 +88,7 @@ internal unsafe sealed class ImGuiPlugView : ComObject
     }
 
     public static nint Create(PluginViewContext context, EditorView editorView) =>
-        (nint)new ImGuiPlugView(context, editorView).View(0);
+        (nint)new PlugView(context, editorView).View(0);
 
     private static nint* BuildVtable(nint[] entries)
     {
@@ -131,7 +126,7 @@ internal unsafe sealed class ImGuiPlugView : ComObject
             return Result.InvalidArgument;
 
         *obj = null;
-        var instance = Self<ImGuiPlugView>(self);
+        var instance = Self<PlugView>(self);
         if (!instance.TryGetView(*iid, out void* view))
             return Result.NoInterface;
 
@@ -141,10 +136,10 @@ internal unsafe sealed class ImGuiPlugView : ComObject
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
-    private static uint AddRef(void* self) => Self<ImGuiPlugView>(self).AddRefCore();
+    private static uint AddRef(void* self) => Self<PlugView>(self).AddRefCore();
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
-    private static uint Release(void* self) => Self<ImGuiPlugView>(self).ReleaseCore();
+    private static uint Release(void* self) => Self<PlugView>(self).ReleaseCore();
 
     // ----- IPlugView -----
 
@@ -154,7 +149,7 @@ internal unsafe sealed class ImGuiPlugView : ComObject
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
     private static int Attached(void* self, void* parent, byte* type)
     {
-        var view = Self<ImGuiPlugView>(self);
+        var view = Self<PlugView>(self);
         if (parent == null || !IsHwnd(type))
             return Result.InvalidArgument;
 
@@ -179,7 +174,6 @@ internal unsafe sealed class ImGuiPlugView : ComObject
         view.UpdateScaleFromWindow();
         view.CreateRenderer();
         view._editorView.Attach(view._context, view.LogicalWidth, view.LogicalHeight);
-        view._lastTick = Stopwatch.GetTimestamp();
 
         Win32.SetTimer(view._hwnd, TimerId, 16, 0);
         view.Render();
@@ -189,7 +183,7 @@ internal unsafe sealed class ImGuiPlugView : ComObject
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
     private static int Removed(void* self)
     {
-        var view = Self<ImGuiPlugView>(self);
+        var view = Self<PlugView>(self);
         view._editorView.Detach();
 
         if (view._hwnd != 0)
@@ -202,12 +196,6 @@ internal unsafe sealed class ImGuiPlugView : ComObject
         view._renderer?.Dispose();
         view._renderer = null;
 
-        if (view._imguiContext != 0)
-        {
-            ImGui.DestroyContext(view._imguiContext);
-            view._imguiContext = 0;
-        }
-
         if (view._windowHandle.IsAllocated)
             view._windowHandle.Free();
 
@@ -217,13 +205,8 @@ internal unsafe sealed class ImGuiPlugView : ComObject
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
     private static int OnWheel(void* self, float distance)
     {
-        var view = Self<ImGuiPlugView>(self);
-        if (view._imguiContext != 0)
-        {
-            ImGui.SetCurrentContext(view._imguiContext);
-            ImGui.GetIO().AddMouseWheelEvent(0.0f, distance);
-        }
-
+        // The wheel reaches the editor through WM_MOUSEWHEEL on the child window; hosts that
+        // forward it here are already covered, so there is nothing left to translate.
         return Result.Ok;
     }
 
@@ -239,7 +222,7 @@ internal unsafe sealed class ImGuiPlugView : ComObject
         if (size == null)
             return Result.InvalidArgument;
 
-        var view = Self<ImGuiPlugView>(self);
+        var view = Self<PlugView>(self);
         size->Left = 0;
         size->Top = 0;
         size->Right = view._width;
@@ -253,7 +236,7 @@ internal unsafe sealed class ImGuiPlugView : ComObject
         if (newSize == null)
             return Result.InvalidArgument;
 
-        var view = Self<ImGuiPlugView>(self);
+        var view = Self<PlugView>(self);
         int width = newSize->Right - newSize->Left;
         int height = newSize->Bottom - newSize->Top;
         if (width <= 0 || height <= 0)
@@ -267,22 +250,12 @@ internal unsafe sealed class ImGuiPlugView : ComObject
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
-    private static int OnFocus(void* self, byte state)
-    {
-        var view = Self<ImGuiPlugView>(self);
-        if (view._imguiContext != 0)
-        {
-            ImGui.SetCurrentContext(view._imguiContext);
-            ImGui.GetIO().AddFocusEvent(state != 0);
-        }
-
-        return Result.Ok;
-    }
+    private static int OnFocus(void* self, byte state) => Result.Ok;
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
     private static int SetFrame(void* self, void* frame)
     {
-        Self<ImGuiPlugView>(self)._frame = (nint)frame;
+        Self<PlugView>(self)._frame = (nint)frame;
         return Result.Ok;
     }
 
@@ -305,7 +278,7 @@ internal unsafe sealed class ImGuiPlugView : ComObject
         if (!(factor >= MinScale) || !(factor <= MaxScale))
             return Result.InvalidArgument;
 
-        var view = Self<ImGuiPlugView>(self);
+        var view = Self<PlugView>(self);
         view._hostScale = factor;
         view.ApplyScale(factor, notifyHost: true);
         return Result.Ok;
@@ -320,7 +293,7 @@ internal unsafe sealed class ImGuiPlugView : ComObject
             if (s_classRegistered)
                 return;
 
-            s_className = Marshal.StringToHGlobalUni("Vst3SharpImGuiView");
+            s_className = Marshal.StringToHGlobalUni("Vst3SharpEditorView");
             s_windowTitle = Marshal.StringToHGlobalUni("Vst3Sharp");
 
             var windowClass = new Win32.WNDCLASSEXW
@@ -343,7 +316,7 @@ internal unsafe sealed class ImGuiPlugView : ComObject
         if (userData != 0)
         {
             var handle = GCHandle.FromIntPtr(userData);
-            if (handle.Target is ImGuiPlugView view && view.HandleMessage(hwnd, msg, wParam, lParam))
+            if (handle.Target is PlugView view && view.HandleMessage(hwnd, msg, wParam, lParam))
                 return 0;
         }
 
@@ -352,12 +325,6 @@ internal unsafe sealed class ImGuiPlugView : ComObject
 
     private bool HandleMessage(nint hwnd, uint msg, nint wParam, nint lParam)
     {
-        if (_imguiContext == 0)
-            return false;
-
-        ImGui.SetCurrentContext(_imguiContext);
-        var io = ImGui.GetIO();
-
         switch (msg)
         {
             case Win32.WM_TIMER:
@@ -385,7 +352,7 @@ internal unsafe sealed class ImGuiPlugView : ComObject
                     _width = width;
                     _height = height;
                     _renderer?.Resize(width, height);
-                    _editorView.Resize(width, height);
+                    _editorView.Resize(ToLogical(width), ToLogical(height));
                 }
 
                 return true;
@@ -398,45 +365,35 @@ internal unsafe sealed class ImGuiPlugView : ComObject
                 return true;
 
             case Win32.WM_MOUSEMOVE:
-                io.AddMousePosEvent(MouseX(lParam), MouseY(lParam));
                 DispatchPointer(UiPointerAction.Move, UiMouseButton.None, lParam);
                 return true;
 
             case Win32.WM_LBUTTONDOWN:
-                io.AddMousePosEvent(MouseX(lParam), MouseY(lParam));
-                io.AddMouseButtonEvent(0, true);
                 Win32.SetCapture(hwnd);
                 DispatchButton(UiMouseButton.Left, true, lParam);
                 return true;
 
             case Win32.WM_LBUTTONUP:
-                io.AddMouseButtonEvent(0, false);
                 Win32.ReleaseCapture();
                 DispatchButton(UiMouseButton.Left, false, lParam);
                 return true;
 
             case Win32.WM_RBUTTONDOWN:
-                io.AddMousePosEvent(MouseX(lParam), MouseY(lParam));
-                io.AddMouseButtonEvent(1, true);
                 Win32.SetCapture(hwnd);
                 DispatchButton(UiMouseButton.Right, true, lParam);
                 return true;
 
             case Win32.WM_RBUTTONUP:
-                io.AddMouseButtonEvent(1, false);
                 Win32.ReleaseCapture();
                 DispatchButton(UiMouseButton.Right, false, lParam);
                 return true;
 
             case Win32.WM_MBUTTONDOWN:
-                io.AddMousePosEvent(MouseX(lParam), MouseY(lParam));
-                io.AddMouseButtonEvent(2, true);
                 Win32.SetCapture(hwnd);
                 DispatchButton(UiMouseButton.Middle, true, lParam);
                 return true;
 
             case Win32.WM_MBUTTONUP:
-                io.AddMouseButtonEvent(2, false);
                 Win32.ReleaseCapture();
                 DispatchButton(UiMouseButton.Middle, false, lParam);
                 return true;
@@ -445,7 +402,6 @@ internal unsafe sealed class ImGuiPlugView : ComObject
             {
                 short delta = (short)((wParam >> 16) & 0xFFFF);
                 float steps = delta / 120.0f;
-                io.AddMouseWheelEvent(0.0f, steps);
                 Input.SetModifiers(CurrentModifiers());
                 Input.SetWheel(steps);
                 var wheel = new UiWheelEvent(Input.MouseX, Input.MouseY, steps, Input.Modifiers);
@@ -454,43 +410,29 @@ internal unsafe sealed class ImGuiPlugView : ComObject
             }
 
             case Win32.WM_KEYDOWN:
-                UpdateModifiers(io);
                 UpdateInputModifiers();
                 DispatchKey(wParam, true, (lParam & (1 << 30)) != 0);
-                io.AddKeyEvent(MapImGuiKey(wParam), true);
                 return true;
 
             case Win32.WM_KEYUP:
-                UpdateModifiers(io);
                 UpdateInputModifiers();
                 DispatchKey(wParam, false, false);
-                io.AddKeyEvent(MapImGuiKey(wParam), false);
                 return true;
 
             case Win32.WM_CHAR:
-                io.AddInputCharacter((uint)wParam);
                 DispatchText((char)wParam);
                 return true;
 
             case Win32.WM_SETFOCUS:
-                io.AddFocusEvent(true);
                 _editorView.OnFocusChanged(true);
                 return true;
 
             case Win32.WM_KILLFOCUS:
-                io.AddFocusEvent(false);
                 _editorView.OnFocusChanged(false);
                 return true;
         }
 
         return false;
-    }
-
-    private static void UpdateModifiers(ImGuiIOPtr io)
-    {
-        io.AddKeyEvent(ImGuiKey.ModShift, (Win32.GetKeyState(Win32.VK_SHIFT) & 0x8000) != 0);
-        io.AddKeyEvent(ImGuiKey.ModCtrl, (Win32.GetKeyState(Win32.VK_CONTROL) & 0x8000) != 0);
-        io.AddKeyEvent(ImGuiKey.ModAlt, (Win32.GetKeyState(Win32.VK_MENU) & 0x8000) != 0);
     }
 
     private void UpdateInputModifiers() => Input.SetModifiers(CurrentModifiers());
@@ -579,29 +521,6 @@ internal unsafe sealed class ImGuiPlugView : ComObject
         };
     }
 
-    private static ImGuiKey MapImGuiKey(nint virtualKey)
-    {
-        int key = (int)virtualKey;
-        if (key is >= 0x30 and <= 0x39)
-            return ImGuiKey._0 + (key - 0x30);
-        if (key is >= 0x41 and <= 0x5A)
-            return ImGuiKey.A + (key - 0x41);
-
-        return key switch
-        {
-            0x1B => ImGuiKey.Escape,
-            0x0D => ImGuiKey.Enter,
-            0x08 => ImGuiKey.Backspace,
-            0x09 => ImGuiKey.Tab,
-            0x2E => ImGuiKey.Delete,
-            0x25 => ImGuiKey.LeftArrow,
-            0x27 => ImGuiKey.RightArrow,
-            0x26 => ImGuiKey.UpArrow,
-            0x28 => ImGuiKey.DownArrow,
-            _ => ImGuiKey.None
-        };
-    }
-
     private static float MouseX(nint lParam) => (short)(lParam & 0xFFFF);
 
     private static float MouseY(nint lParam) => (short)((lParam >> 16) & 0xFFFF);
@@ -634,9 +553,9 @@ internal unsafe sealed class ImGuiPlugView : ComObject
     }
 
     /// <summary>
-    /// Applies a new physical-per-logical factor. The font atlas is rebuilt so text is
-    /// rendered at the scaled pixel size instead of being stretched, and the host is asked
-    /// to resize the view when the factor came from <c>setContentScaleFactor</c>.
+    /// Applies a new physical-per-logical factor. Skia re-rasterises against the canvas transform,
+    /// so only the backing bitmap is rebuilt; the host is asked to resize the view when the factor
+    /// came from <c>setContentScaleFactor</c>.
     /// </summary>
     private void ApplyScale(float scale, bool notifyHost)
     {
@@ -661,29 +580,14 @@ internal unsafe sealed class ImGuiPlugView : ComObject
         if (renderer != null)
             CreateRenderer();
 
-        // A rebuilt atlas invalidates the previous snapshot.
+        // A new scale invalidates the previous snapshot.
         _snapshotTaken = false;
 
         if (notifyHost)
             RequestHostResize();
     }
 
-    private void CreateRenderer()
-    {
-        if (_imguiContext != 0)
-        {
-            ImGui.DestroyContext(_imguiContext);
-            _imguiContext = 0;
-        }
-
-        _imguiContext = ImGui.CreateContext();
-        ImGui.SetCurrentContext(_imguiContext);
-
-        var io = ImGui.GetIO();
-        io.NativePtr->IniFilename = null;
-        io.DisplaySize = new Vector2(_width, _height);
-        _renderer = new SkiaRenderer(_width, _height, io.Fonts, _scale);
-    }
+    private void CreateRenderer() => _renderer = new SkiaRenderer(_width, _height);
 
     /// <summary>IPlugFrame::resizeView, slot 3; the host responds with <c>onSize</c>.</summary>
     private void RequestHostResize()
@@ -712,35 +616,10 @@ internal unsafe sealed class ImGuiPlugView : ComObject
 
     private void Render()
     {
-        if (_renderer == null || _imguiContext == 0)
+        if (_renderer == null)
             return;
 
-        ImGui.SetCurrentContext(_imguiContext);
-        var io = ImGui.GetIO();
-        io.DisplaySize = new Vector2(_width, _height);
-
-        long now = Stopwatch.GetTimestamp();
-        float delta = (float)((now - _lastTick) / (double)Stopwatch.Frequency);
-        _lastTick = now;
-        io.DeltaTime = Math.Clamp(delta, 1.0f / 1000.0f, 0.25f);
-
-        ImGui.NewFrame();
-        ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, Vector2.Zero);
-        ImGui.SetNextWindowPos(Vector2.Zero);
-        ImGui.SetNextWindowSize(io.DisplaySize);
-        ImGui.Begin("##root",
-            ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoResize | ImGuiWindowFlags.NoMove |
-            ImGuiWindowFlags.NoCollapse | ImGuiWindowFlags.NoSavedSettings | ImGuiWindowFlags.NoScrollbar |
-            ImGuiWindowFlags.NoScrollWithMouse);
-
-        // Texture-based AA lines sample blank atlas texels in this custom renderer, so keep them vertex-colored.
-        ImDrawListPtr drawList = ImGui.GetWindowDrawList();
-        drawList.Flags &= ~ImDrawListFlags.AntiAliasedLinesUseTex;
-        _editorView.OnRender(new UiCanvas(drawList, _editorView.Width, _editorView.Height, _scale));
-        ImGui.End();
-        ImGui.PopStyleVar();
-        ImGui.Render();
-        _renderer.Render(ImGui.GetDrawData(), _hwnd);
+        _renderer.Render(_editorView, _scale, _hwnd);
 
         if (!_snapshotTaken)
         {

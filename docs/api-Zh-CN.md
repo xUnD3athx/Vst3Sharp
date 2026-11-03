@@ -30,7 +30,7 @@
 | --- | --- | --- |
 | `Vst3` | 作者 API：`AudioPlugin`、`AudioContext`、`FloatParameter`、`MidiEvent`、特性 | 编写插件 |
 | `Vst3.Plugin` | 框架实现：`AudioProcessor`、`PluginDescriptor`、`ParameterCollection` | 绕过生成器，或直接使用底层基类 |
-| `Vst3.Editor` | 编辑器：`EditorView`、`UiCanvas`、输入类型（`Vst3.Editor.ImGui` 包） | 实现自定义界面 |
+| `Vst3.Editor` | 编辑器：`EditorView`、`UiCanvas`、输入类型（`Vst3.Editor` 程序集） | 实现自定义界面 |
 | `Vst3.Interop` | 原始 VST3 ABI：结构体、vtable、结果码 | 直接实现 VST3 接口 |
 
 ## 类型一览
@@ -243,7 +243,7 @@ protected override void Process(AudioContext context)
 
 - `Vst3Module` 导出 `GetPluginFactory`、`InitDll`、`ExitDll`。
 - Class GUID 取 `SHA-256("Vst3Sharp/" + Vendor + "/" + Name)` 的前 16 字节；修改 `Vendor` 或 `Name` 将改变 GUID。
-- 引用 `Vst3.Editor.ImGui` 时自动挂载默认面板；指定 `Editor = typeof(...)` 时改用自定义编辑器。
+- 引用 `Vst3.Editor` 时自动挂载默认面板；指定 `Editor = typeof(...)` 时改用自定义编辑器。
 - 参数 ID 按字段声明顺序分配。
 
 诊断：
@@ -313,15 +313,15 @@ public sealed class MyEditor : EditorView
 | `UiPointerEvent`、`UiWheelEvent`、`UiInput` 坐标 | 逻辑 |
 | `UiCanvas` 参数、`Width` / `Height`、`MeasureText` | 逻辑 |
 | `UiCanvas.Text(size)` | 逻辑；0 表示当前字号 |
-| `EditorFont.PixelSize` | 逻辑；字体图集按 `PixelSize × 缩放` 烘焙 |
+| `EditorFont.PixelSize` | 逻辑；直接作为字号使用 |
 
-因此同一份布局在 100%、150%、200% 或宿主缩放倍率下都能正确显示：框架负责逻辑单位到物理像素的换算，并在倍率变化时重建字体图集，让文字重新栅格化而不是被拉伸。需要时可用 `UiCanvas.Scale` 读取当前倍率；与宿主交换的尺寸（`getSize`、`onSize`）仍是物理像素。
+因此同一份布局在 100%、150%、200% 或宿主缩放倍率下都能正确显示：框架把倍率作为 Skia 画布变换应用，文字与几何图形按设备分辨率栅格化，而不是被拉伸。需要时可用 `UiCanvas.Scale` 读取当前倍率；与宿主交换的尺寸（`getSize`、`onSize`）仍是物理像素。
 
 离线截图可用环境变量 `VST3SHARP_EDITOR_SCALE` 强制指定倍率并跳过 DPI 查询（例如 `1.5`）。
 
 ### EditorFont
 
-编辑器默认使用随插件发布的 **Noto Sans**（`Fonts/NotoSans-Regular.ttf`）；字形范围为中日韩时自动合并 **Noto Sans SC** 子集（`Fonts/NotoSansSC-Regular.ttf`）。两者均为 SIL OFL 1.1，可随插件分发。需要换字体、换字号或换字形范围时，在首次打开编辑器前配置：
+编辑器默认使用随插件发布的 **Noto Sans**（`Fonts/NotoSans-Regular.ttf`）；字形范围为中日韩时改用 **Noto Sans SC**（`Fonts/NotoSansSC-Regular.ttf`），它同时覆盖拉丁字形。两者均为 SIL OFL 1.1，可随插件分发。需要换字体、换字号或换字形范围时，在首次打开编辑器前配置：
 
 ```csharp
 using Vst3.Editor;
@@ -339,22 +339,22 @@ static GainPlugin()
 | --- | --- |
 | `UseFile(path, pixelSize = 16, glyphRange = Default, faceIndex = 0)` | 选择字体文件并设置字号、字形范围、TTC 中的字体序号 |
 | `FilePath` | 字体路径；相对路径按插件模块目录解析；为空时使用随包字体 |
-| `PixelSize` | 基础字号（逻辑像素）；图集按 `PixelSize × 内容缩放` 烘焙；默认 16 |
-| `GlyphRange` | `EditorGlyphRange`：`Default`、`Latin`、`Greek`、`Cyrillic`、`ChineseSimplified`、`ChineseFull`、`Japanese`、`Korean`、`Thai`、`Vietnamese` |
+| `PixelSize` | 基础字号（逻辑像素）；默认 16 |
+| `GlyphRange` | `EditorGlyphRange`：`Default`、`Latin`、`Greek`、`Cyrillic`、`ChineseSimplified`、`ChineseFull`、`Japanese`、`Korean`、`Thai`、`Vietnamese`；只用于决定加载哪个随包字体文件 |
 | `FaceIndex` | TTC 集合中的字体序号，单字体文件为 0 |
-| `UseBundledFont` | 未指定 `FilePath` 时是否使用随包字体，默认 `true`；设为 `false` 回到 ImGui 内置位图字体 |
+| `UseBundledFont` | 未指定 `FilePath` 时是否使用随包字体，默认 `true`；设为 `false` 使用系统字体 |
 | `Reset()` | 恢复默认配置：随包字体、16 px、`Default` 范围 |
 
-- 显式配置的文件不存在、扩展名不支持或文件头无效时回退到位图字体，不会让宿主崩溃；随包字体缺失时同样回退。
-- 中日韩范围会合并 Noto Sans SC 子集；子集只含 ImGui `ChineseSimplified` 的 2500 常用汉字及标点、假名，不含韩文和全部 CJK 扩展字。
-- 中文字形建议使用 `ChineseSimplified`（图集约 1024×1024）；`ChineseFull` 会请求更多码位，但子集外字符仍显示为 `?`。
+- 显式配置的文件不存在、扩展名不支持或文件头无效时回退到系统字体，不会让宿主崩溃；随包字体缺失时同样回退。
+- `EditorGlyphRange` 不再限制能画什么：Skia 按需栅格化字形，字体里有的字符就能显示。范围只决定加载哪个随包字体文件——中日韩范围会选 Noto Sans SC。
+- 字体里没有的字符会显示为空白方框，需要时用 `UseFile` 换成覆盖该字符的字体。
 - 字体随插件发布：`Fonts/` 目录（含 `OFL-*.txt` 许可证）会进入 `.vst3` bundle；发布目录其他位置的 `.ttf` / `.otf` / `.ttc` 也会被复制。
 - 字体许可：Noto Sans © Google LLC，Noto Sans SC © Adobe，均为 SIL OFL 1.1；保留字体名为 `Source`，子集未使用该名称。
 - 离线诊断：环境变量 `VST3SHARP_FONT` 覆盖字体路径，`VST3SHARP_FONT_RANGE` 覆盖字形范围（如 `ChineseSimplified`）。
 
 ### UiCanvas
 
-仅在 `OnRender` 内有效，坐标与尺寸使用逻辑单位（与设备无关的像素），由画布按当前 DPI/缩放倍率换算为物理像素。
+仅在 `OnRender` 内有效，坐标与尺寸使用逻辑单位（与设备无关的像素）。画布已经带上 DPI/缩放变换，参数原样传入即可。
 
 | 方法 | 签名 |
 | --- | --- |
@@ -365,9 +365,10 @@ static GainPlugin()
 | `RectOutline` | `RectOutline(x, y, width, height, UiColor, thickness = 1, radius = 0)` |
 | `Circle` | `Circle(centerX, centerY, radius, UiColor, filled = true)` |
 | `Line` | `Line(x1, y1, x2, y2, UiColor, thickness = 1)` |
-| `Text` | `Text(x, y, string, UiColor, size = 0)`，`size` 为 0 时使用默认字号 |
-| `MeasureText` | `Vector2 MeasureText(string, size = 0)` |
-| `PushClip` / `PopClip` | `PushClip(x, y, width, height)` / `PopClip()` |
+| `Shadow` | `Shadow(x, y, width, height, radius, offsetX, offsetY, sigma, UiColor)`；只画投影，需画在形状之前；`sigma` 为高斯模糊半径，约为视觉模糊的一半 |
+| `Text` | `Text(x, y, string, UiColor, size = 0)`，`y` 是文本框顶部而不是基线 |
+| `MeasureText` | `Vector2 MeasureText(string, size = 0)`，返回宽度与字体行高 |
+| `PushClip` / `PopClip` | `PushClip(x, y, width, height)` / `PopClip()`，可嵌套 |
 
 ### 输入
 

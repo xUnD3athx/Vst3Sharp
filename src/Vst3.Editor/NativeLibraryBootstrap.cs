@@ -1,14 +1,13 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using ImGuiNET;
 using SkiaSharp;
 
 namespace Vst3.Editor;
 
 /// <summary>
 /// NativeAOT resolves DllImport names from the host executable directory, not from the
-/// plugin module directory. Preload cimgui/Skia from the module directory by absolute path.
+/// plugin module directory. Preload Skia from the module directory by absolute path.
 /// </summary>
 internal static unsafe class NativeLibraryBootstrap
 {
@@ -33,10 +32,8 @@ internal static unsafe class NativeLibraryBootstrap
         if (ModuleDirectory == null)
             return;
 
-        Preload("cimgui.dll");
         Preload("libSkiaSharp.dll");
 
-        TryRegister(typeof(ImGui).Assembly);
         TryRegister(typeof(SKBitmap).Assembly);
     }
 
