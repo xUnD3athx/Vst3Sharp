@@ -34,6 +34,9 @@ internal sealed unsafe class X11Window : IPlatformWindow
     private float _scale = 1.0f;
     private readonly List<WindowEvent> _pending = new();
 
+    /// <summary>Keysyms currently held down, used to recognise auto-repeat.</summary>
+    private readonly HashSet<int> _keysDown = new();
+
     public float Scale => _scale;
 
     public bool IsPlatformTypeSupported(ReadOnlySpan<byte> type) =>
@@ -78,6 +81,11 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
             X11.XMapWindow(_display, _window);
             X11.XFlush(_display);
+
+            // Without detectable auto-repeat the server emits KeyRelease/KeyPress pairs while a
+            // key is held, which would empty _keysDown between repeats and lose the distinction.
+            int supported = 0;
+            X11.XkbSetDetectableAutoRepeat(_display, 1, &supported);
 
             _gc = X11.XCreateGC(_display, _window, 0, null);
 
@@ -243,6 +251,11 @@ internal sealed unsafe class X11Window : IPlatformWindow
 
             case X11.ButtonPress:
             {
+                // X11 routes key events to the focused window, and a plugin child window is not
+                // focused just because it was clicked. Claim it on every press so typing reaches
+                // the editor the way it does on Windows.
+                X11.XSetInputFocus(_display, _window, X11.RevertToParent, X11.CurrentTime);
+
                 // Buttons 4 and 5 are the vertical wheel on legacy X11 input.
                 int button = ev->Field(X11.OffsetKeyOrButton);
                 if (button is 4 or 5)
@@ -288,11 +301,20 @@ internal sealed unsafe class X11Window : IPlatformWindow
                     EmitText(ev);
 
                 ulong keysym = X11.XLookupKeysym(ev, 0);
+                int key = (int)keysym;
+
+                // KeyPress for a keysym that is already down means the server is repeating it,
+                // not that the user pressed it again.
+                bool repeat = ev->Type == X11.KeyPress && !_keysDown.Add(key);
+                if (ev->Type == X11.KeyRelease)
+                    _keysDown.Remove(key);
+
                 _pending.Add(new WindowEvent
                 {
                     Kind = ev->Type == X11.KeyPress ? WindowEventKind.KeyDown : WindowEventKind.KeyUp,
-                    KeyCode = (int)keysym,
-                    Key = MapKeysym((int)keysym),
+                    KeyCode = key,
+                    Key = MapKeysym(key),
+                    IsRepeat = repeat,
                     Modifiers = modifiers,
                 });
                 break;
@@ -303,6 +325,8 @@ internal sealed unsafe class X11Window : IPlatformWindow
                 break;
 
             case X11.FocusOut:
+                // No KeyRelease arrives for keys held when focus leaves, so drop the state here.
+                _keysDown.Clear();
                 _pending.Add(new WindowEvent { Kind = WindowEventKind.FocusOut });
                 break;
         }

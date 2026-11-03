@@ -22,6 +22,12 @@ internal static unsafe class X11
     public const int DestroyNotify = 17;
     public const int ConfigureNotify = 22;
 
+    /// <summary>RevertToParent: focus returns to the parent window when this one is destroyed.</summary>
+    public const int RevertToParent = 2;
+
+    /// <summary>CurrentTime tells the server to use the timestamp of the triggering event.</summary>
+    public const ulong CurrentTime = 0;
+
     public const long KeyPressMask = 1L << 0;
     public const long KeyReleaseMask = 1L << 1;
     public const long ButtonPressMask = 1L << 2;
@@ -82,11 +88,21 @@ internal static unsafe class X11
 
     [DllImport(Lib)] public static extern ulong XLookupKeysym(XEventRaw* keyEvent, int index);
 
+    /// <summary>
+    /// Switches auto-repeat to the detectable flavour: a held key keeps producing KeyPress
+    /// without a KeyRelease in between, so tracking which keysyms are down is enough to tell a
+    /// repeat from a fresh press.
+    /// </summary>
+    [DllImport(Lib)] public static extern int XkbSetDetectableAutoRepeat(nint display, int detectable, int* supported);
+
     [DllImport(Lib)]
     public static extern int XLookupString(
         XEventRaw* keyEvent, byte* buffer, int bufferSize, ulong* keysym, void* composeStatus);
 
     [DllImport(Lib)] public static extern int XGetWindowAttributes(nint display, nint window, XWindowAttributes* attrs);
+
+    /// <summary>Gives the window keyboard focus; <c>RevertToParent</c> hands it back on close.</summary>
+    [DllImport(Lib)] public static extern int XSetInputFocus(nint display, nint window, int revertTo, ulong time);
     [DllImport(Lib)] public static extern int XDisplayWidth(nint display, int screen);
     [DllImport(Lib)] public static extern int XDisplayWidthMM(nint display, int screen);
 }
