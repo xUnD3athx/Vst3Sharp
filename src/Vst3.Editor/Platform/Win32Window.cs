@@ -137,7 +137,7 @@ internal sealed unsafe class Win32Window : IPlatformWindow
         }
     }
 
-    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.InteropServices.CallConvStdcall) })]
+    [System.Runtime.InteropServices.UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvStdcall) })]
     private static nint WndProc(nint hwnd, uint msg, nint wParam, nint lParam)
     {
         nint userData = Win32.GetWindowLongPtrW(hwnd, Win32.GWLP_USERDATA);
