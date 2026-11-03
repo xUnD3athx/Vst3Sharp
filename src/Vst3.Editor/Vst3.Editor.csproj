@@ -6,7 +6,9 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="SkiaSharp" Version="3.*" />
-    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.*" />
+    <!-- 原生资源按目标平台二选一：Windows 提供 libSkiaSharp.dll，Linux 提供 libSkiaSharp.so -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.*" Condition="'$(_TargetIsWindows)' == 'true'" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="3.*" Condition="'$(_TargetIsLinux)' == 'true'" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Vst3.Plugin\Vst3.Plugin.csproj" />

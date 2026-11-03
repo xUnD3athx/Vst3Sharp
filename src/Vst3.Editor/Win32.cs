@@ -1,3 +1,4 @@
+#if PLATFORM_WINDOWS
 using System.Runtime.InteropServices;
 
 namespace Vst3.Editor;
@@ -275,3 +276,4 @@ internal static class Dpi
         }
     }
 }
+#endif

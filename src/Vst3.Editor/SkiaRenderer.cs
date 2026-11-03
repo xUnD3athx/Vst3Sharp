@@ -1,11 +1,13 @@
 using SkiaSharp;
+using Vst3.Editor.Platform;
 
 namespace Vst3.Editor;
 
 /// <summary>
-/// Software renderer: draws the editor straight into a BGRA bitmap through Skia and blits it with
-/// GDI. The editor's scale is applied as a canvas transform, so authors keep working in logical
-/// units while glyphs and geometry are rasterised at device resolution.
+/// Software renderer: draws the editor straight into a BGRA bitmap through Skia and hands it to
+/// the platform window for presentation. The editor's scale is applied as a canvas transform, so
+/// authors keep working in logical units while glyphs and geometry are rasterised at device
+/// resolution.
 /// </summary>
 internal sealed unsafe class SkiaRenderer : IDisposable
 {
@@ -41,7 +43,7 @@ internal sealed unsafe class SkiaRenderer : IDisposable
         _canvas = new SKCanvas(_bitmap);
     }
 
-    public void Render(EditorView view, float scale, nint hwnd)
+    public void Render(EditorView view, float scale, IPlatformWindow platform)
     {
         _canvas.Clear(Background);
 
@@ -54,32 +56,7 @@ internal sealed unsafe class SkiaRenderer : IDisposable
         view.OnRender(new UiCanvas(_canvas, _paints, view.Width, view.Height, scale));
 
         _canvas.RestoreToCount(saved);
-        Blit(hwnd);
-    }
-
-    private void Blit(nint hwnd)
-    {
-        nint dc = Win32.GetDC(hwnd);
-        if (dc == 0)
-            return;
-
-        try
-        {
-            var info = new Win32.BITMAPINFO();
-            info.Header.Size = (uint)sizeof(Win32.BITMAPINFOHEADER);
-            info.Header.Width = _width;
-            info.Header.Height = -_height;
-            info.Header.Planes = 1;
-            info.Header.BitCount = 32;
-
-            Win32.StretchDIBits(
-                dc, 0, 0, _width, _height, 0, 0, _width, _height,
-                (void*)_bitmap.GetPixels(), &info, Win32.DIB_RGB_COLORS, Win32.SRCCOPY);
-        }
-        finally
-        {
-            Win32.ReleaseDC(hwnd, dc);
-        }
+        platform.Present((nint)_bitmap.GetPixels(), _width, _height);
     }
 
     public void SaveSnapshot(string path)

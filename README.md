@@ -8,13 +8,13 @@ Both 32-bit float and 64-bit double process blocks are supported. 64-bit is opt-
 
 # Environment
 
-Windows x64 · .NET 10
+Windows x64 · Linux x64 · .NET 10
 
 ## Build
 
 ```bash
 dotnet build Vst3Sharp.slnx
-dotnet publish YourPlugin -c Release -r win-x64
+dotnet publish YourPlugin -c Release -r your-os
 ```
 ## Example plugin
 

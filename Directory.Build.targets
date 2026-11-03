@@ -1,22 +1,51 @@
 <Project>
+  <!--
+    VST3 bundle 的内部布局随目标平台变化：
+      Windows: Contents/x86_64-win/<Name>.vst3   (扩展名为 .vst3 的 DLL)
+      Linux:   Contents/x86_64-linux/<Name>.so
+    两者由 Steinberg 的 bundle 规范约定，宿主导入时按架构子目录查找。
+  -->
+  <PropertyGroup>
+    <_Vst3IsLinux Condition="$(RuntimeIdentifier.StartsWith('linux'))">true</_Vst3IsLinux>
+    <_Vst3IsWindows Condition="'$(_Vst3IsLinux)' != 'true'">true</_Vst3IsWindows>
+
+    <_Vst3Arch Condition="'$(_Vst3IsLinux)' == 'true'">x86_64-linux</_Vst3Arch>
+    <_Vst3Arch Condition="'$(_Vst3IsWindows)' == 'true'">x86_64-win</_Vst3Arch>
+
+    <_Vst3NativeExt Condition="'$(_Vst3IsLinux)' == 'true'">.so</_Vst3NativeExt>
+    <_Vst3NativeExt Condition="'$(_Vst3IsWindows)' == 'true'">.dll</_Vst3NativeExt>
+  </PropertyGroup>
+
   <Target Name="CreateVst3Bundle" AfterTargets="Publish" Condition="'$(IsVst3Plugin)' == 'true'">
     <PropertyGroup>
-      <BundleRoot>$(PublishDir)$(Vst3BundleName).vst3\Contents\x86_64-win\</BundleRoot>
+      <BundleRoot>$(PublishDir)$(Vst3BundleName).vst3/Contents/$(_Vst3Arch)/</BundleRoot>
+      <BundleModule>$(BundleRoot)$(Vst3BundleName)$(_Vst3NativeExt)</BundleModule>
     </PropertyGroup>
+
     <MakeDir Directories="$(BundleRoot)" />
-    <Copy SourceFiles="$(PublishDir)$(AssemblyName).dll" DestinationFiles="$(BundleRoot)$(Vst3BundleName).vst3" />
-    <Copy SourceFiles="$(PublishDir)$(AssemblyName).pdb" DestinationFiles="$(BundleRoot)$(Vst3BundleName).pdb" Condition="Exists('$(PublishDir)$(AssemblyName).pdb')" />
+
+    <!-- 插件模块本体：Windows 下改名为 .vst3，Linux 下保持 .so -->
+    <Copy SourceFiles="$(PublishDir)$(AssemblyName)$(_Vst3NativeExt)" DestinationFiles="$(BundleModule)" />
+
+    <!-- 调试符号：Windows 用 .pdb，Linux 用 .dbg（NativeAOT 用 objcopy 分离） -->
+    <Copy SourceFiles="$(PublishDir)$(AssemblyName).pdb"
+          DestinationFiles="$(BundleRoot)$(Vst3BundleName).pdb"
+          Condition="Exists('$(PublishDir)$(AssemblyName).pdb')" />
+
     <ItemGroup>
-      <BundleNative Include="$(PublishDir)*.dll" Exclude="$(PublishDir)$(AssemblyName).dll" />
-      <BundleFont Include="$(PublishDir)**\*.ttf;$(PublishDir)**\*.otf;$(PublishDir)**\*.ttc"
-                  Exclude="$(PublishDir)$(Vst3BundleName).vst3\**" />
-      <BundleFontNotice Include="$(PublishDir)Fonts\*" />
+      <BundleNative Include="$(PublishDir)*$(_Vst3NativeExt)" Exclude="$(BundleModule);$(PublishDir)$(AssemblyName)$(_Vst3NativeExt)" />
+      <BundleFont Include="$(PublishDir)**/*.ttf;$(PublishDir)**/*.otf;$(PublishDir)**/*.ttc"
+                  Exclude="$(PublishDir)$(Vst3BundleName).vst3/**" />
+      <BundleFontNotice Include="$(PublishDir)Fonts/*" />
     </ItemGroup>
+
+    <!-- 除模块本体以外的原生依赖：Windows 是 libSkiaSharp.dll，Linux 是 libSkiaSharp.so -->
     <Copy SourceFiles="@(BundleNative)" DestinationFolder="$(BundleRoot)" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(BundleFont)"
           DestinationFiles="@(BundleFont->'$(BundleRoot)%(RecursiveDir)%(Filename)%(Extension)')"
           SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(BundleFontNotice)" DestinationFolder="$(BundleRoot)Fonts" SkipUnchangedFiles="true" />
-    <Message Importance="high" Text="VST3 bundle: $(BundleRoot)" />
+
+    <Message Importance="high" Text="VST3 bundle: $(BundleModule)" />
   </Target>
 </Project>

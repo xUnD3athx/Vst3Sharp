@@ -6,7 +6,12 @@ if (args.Length >= 2 && args[0] == "synth")
     return SynthTest.Run(args[1]);
 
 if (args.Length >= 2 && args[0] == "editor")
-    return EditorTest.Run(args[1]);
+{
+    // The Win32 editor host cannot run on Linux; the X11 host embeds the view instead.
+    return OperatingSystem.IsWindows()
+        ? EditorTest.Run(args[1])
+        : EditorTestLinux.Run(args[1]);
+}
 
 if (args.Length >= 2 && args[0] == "double")
     return DoubleTest.Run(args[1]);

@@ -8,13 +8,13 @@ Vst3Sharp让你能使用 C# 编写 VST3 插件。你可以使用 NativeAOT 直�
 
 # 环境
 
-Windows x64 · .NET 10
+Windows x64 · Linux x64 · .NET 10
 
 ## 构建
 
 ```bash
 dotnet build Vst3Sharp.slnx
-dotnet publish YourPlugin -c Release -r win-x64
+dotnet publish YourPlugin -c Release -r your-os
 ```
 ## 编写范例
 

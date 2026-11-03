@@ -9,4 +9,22 @@
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <Deterministic>true</Deterministic>
   </PropertyGroup>
+
+  <!--
+    平台选择：优先看 RuntimeIdentifier；单独 build 时 RID 为空，按构建机操作系统推断，
+    这样 Linux 上的编辑器分析也会走 X11 分支而不是 Win32 分支。
+  -->
+  <PropertyGroup>
+    <_TargetIsLinux Condition="$(RuntimeIdentifier.StartsWith('linux'))">true</_TargetIsLinux>
+    <_TargetIsLinux Condition="'$(RuntimeIdentifier)' == '' AND $([MSBuild]::IsOSPlatform('Linux'))">true</_TargetIsLinux>
+    <_TargetIsWindows Condition="'$(_TargetIsLinux)' != 'true'">true</_TargetIsWindows>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(_TargetIsLinux)' == 'true'">
+    <DefineConstants>$(DefineConstants);PLATFORM_LINUX</DefineConstants>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(_TargetIsWindows)' == 'true'">
+    <DefineConstants>$(DefineConstants);PLATFORM_WINDOWS</DefineConstants>
+  </PropertyGroup>
 </Project>
