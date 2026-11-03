@@ -21,6 +21,7 @@
   - [EditorView](#editorview)
   - [EditorFont](#editorfont)
   - [UiCanvas](#uicanvas)
+  - [UiGradient](#uigradient)
   - [输入](#输入)
 - [底层接口](#底层接口)
 
@@ -48,7 +49,7 @@
 | `VstPluginAttribute`、`ParameterAttribute` | `Vst3` | 生成器输入 |
 | `EditorView` | `Vst3.Editor` | 编辑器基类 |
 | `EditorFont`、`EditorGlyphRange` | `Vst3.Editor` | TTF/OTF/TTC 字体配置 |
-| `UiCanvas`、`UiColor` | `Vst3.Editor` | 绘制 |
+| `UiCanvas`、`UiColor`、`UiGradient` | `Vst3.Editor` | 绘制 |
 | `UiInput`、`UiPointerEvent`、`UiWheelEvent`、`UiKeyEvent` | `Vst3.Editor` | 输入 |
 | `UiKey`、`UiMouseButton`、`UiModifiers`、`UiPointerAction` | `Vst3.Editor` | 输入枚举 |
 | `AudioProcessor`、`ProcessContext` | `Vst3.Plugin` | 底层 DSP 基类 |
@@ -356,19 +357,61 @@ static GainPlugin()
 
 仅在 `OnRender` 内有效，坐标与尺寸使用逻辑单位（与设备无关的像素）。画布已经带上 DPI/缩放变换，参数原样传入即可。
 
+形状可填纯色 `UiColor` 或 `UiGradient`。裁剪、图层与变换共用一个保存栈；渲染器在 `OnRender` 结束后按栈计数恢复到本帧起点。
+
 | 方法 | 签名 |
 | --- | --- |
 | `Width` / `Height` | `float`，逻辑单位 |
 | `Scale` | `float`；每个逻辑单位对应的物理像素 |
-| `Rect` | `Rect(x, y, width, height, UiColor)` |
-| `RoundRect` | `RoundRect(x, y, width, height, radius, UiColor)` |
-| `RectOutline` | `RectOutline(x, y, width, height, UiColor, thickness = 1, radius = 0)` |
-| `Circle` | `Circle(centerX, centerY, radius, UiColor, filled = true)` |
+| `Native` | `SKCanvas`；封装未覆盖的效果（颜色矩阵、text blob、纹理平铺）可用它直接画 |
+| `Rect` | `Rect(x, y, width, height, UiColor)` 或 `(…, UiGradient)` |
+| `RoundRect` | `RoundRect(x, y, width, height, radius, UiColor)` 或 `(…, UiGradient)` |
+| `RectOutline` | `RectOutline(x, y, width, height, UiColor, thickness = 1, radius = 0)` 或 `(…, UiGradient, …)` |
+| `Circle` | `Circle(centerX, centerY, radius, UiColor, filled = true)` 或 `(…, UiGradient)` |
 | `Line` | `Line(x1, y1, x2, y2, UiColor, thickness = 1)` |
-| `Shadow` | `Shadow(x, y, width, height, radius, offsetX, offsetY, sigma, UiColor)`；只画投影，需画在形状之前；`sigma` 为高斯模糊半径，约为视觉模糊的一半 |
+| `Arc` | `Arc(centerX, centerY, radius, startDegrees, sweepDegrees, UiColor, thickness = 1, roundCaps = false)`；角度以 +x 为 0 顺时针计，`-225, 270` 就是从右下到左下的旋钮行程 |
+| `Path` | `Path(Action<SKPath> build, UiColor)` 或 `(…, UiGradient)`，填充程序构造的路径 |
+| `PathOutline` | `PathOutline(Action<SKPath> build, UiColor, thickness = 1, roundCaps = false)` |
+| `Image` | `Image(SKImage, x, y, width, height, opacity = 1, cornerRadius = 0)` |
+| `Shadow` | `Shadow(x, y, width, height, radius, offsetX, offsetY, sigma, UiColor)` 或 `Shadow(Action<SKPath> build, …)`；只画投影，需画在形状之前；`sigma` 为高斯模糊半径，约为视觉模糊的一半 |
 | `Text` | `Text(x, y, string, UiColor, size = 0)`，`y` 是文本框顶部而不是基线 |
 | `MeasureText` | `Vector2 MeasureText(string, size = 0)`，返回宽度与字体行高 |
-| `PushClip` / `PopClip` | `PushClip(x, y, width, height)` / `PopClip()`，可嵌套 |
+| `PushClip` / `PopClip` | `PushClip(x, y, width, height)` 或 `PushClip(Action<SKPath>, antialias = true)`，配 `PopClip()`，可嵌套 |
+| `PushLayer` / `PopLayer` | `PushLayer(opacity = 1, blurSigma = 0)` 配 `PopLayer()`；区间内的绘制作为一个整体合成，重叠处不会叠加两次透明度，`blurSigma` 对该整体做一次高斯模糊 |
+| `PushBlur` | `PushBlur(sigma)`，只做模糊的图层，等价于 `PushLayer(1, sigma)` |
+| `Save` / `Restore` | 保存与恢复整个状态，包含变换 |
+| `Translate` / `Rotate` / `ScaleBy` | `Translate(dx, dy)`、`Rotate(degrees)`、`Rotate(degrees, centerX, centerY)`、`ScaleBy(factor)` / `ScaleBy(sx, sy)`；叠加在 DPI 变换之上 |
+
+`Path`、`PathOutline`、`PushClip(Action<SKPath>)` 与两个 `Shadow` 重载传入的是可复用的 `SKPath`：构造完几何后画布立即绘制或裁剪并重置它，下一次调用继续用同一块缓冲。不要保留该引用，需要留存时复制到自己的 `SKPath`。`SKPath` 与 `SKImage` 来自 SkiaSharp，编辑器程序集已引用，并会传递到插件工程。
+
+`UiColor` 另有 `WithAlpha(byte)`、`Fade(float)`、`Lerp(UiColor, float)`，便于派生同色系。
+
+`blurSigma` 先把区间内容画到离屏表面，按该半径做一次高斯模糊，再合成到父层。默认值 0 表示不滤波。
+
+```csharp
+ui.PushLayer(0.32f, 10.0f);   // 不透明度 0.32，高斯 sigma 10
+ui.Circle(cx, cy, radius + 8, new UiColor(0, 190, 255, 220));
+ui.PopLayer();
+```
+
+### UiGradient
+
+两色渐变，坐标为逻辑单位。按值比较，相同参数共用同一份缓存的 shader。
+
+| 工厂 | 签名 |
+| --- | --- |
+| `Linear` | `Linear(x0, y0, x1, y1, from, to, tile = Clamp)`，沿两点连线铺开 |
+| `Vertical` | `Vertical(x, y, width, height, top, bottom)`，从上到下的 `Linear` 简写 |
+| `Horizontal` | `Horizontal(x, y, width, height, left, right)`，从左到右的 `Linear` 简写 |
+| `Radial` | `Radial(centerX, centerY, radius, inner, outer, tile = Clamp)` |
+| `Sweep` | `Sweep(centerX, centerY, from, to)`，绕圆心扫过一圈，不平铺 |
+
+```csharp
+ui.RoundRect(x, y, w, h, 10.0f, UiGradient.Vertical(x, y, w, h, new UiColor(42, 42, 50), new UiColor(24, 24, 30)));
+ui.Circle(cx, cy, 54.0f, UiGradient.Radial(cx - 18, cy - 20, 68, new UiColor(78, 78, 92), new UiColor(20, 20, 26)));
+```
+
+渐变坐标随画布变换。shader 缓存上限 64 条，满后整体清空。
 
 ### 输入
 

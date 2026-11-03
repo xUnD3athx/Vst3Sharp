@@ -21,6 +21,7 @@
   - [EditorView](#editorview)
   - [EditorFont](#editorfont)
   - [UiCanvas](#uicanvas)
+  - [UiGradient](#uigradient)
   - [Input](#input)
 - [Low-level API](#low-level-api)
 
@@ -48,7 +49,7 @@
 | `VstPluginAttribute`, `ParameterAttribute` | `Vst3` | Generator input |
 | `EditorView` | `Vst3.Editor` | Editor base class |
 | `EditorFont`, `EditorGlyphRange` | `Vst3.Editor` | TTF/OTF/TTC font configuration |
-| `UiCanvas`, `UiColor` | `Vst3.Editor` | Drawing |
+| `UiCanvas`, `UiColor`, `UiGradient` | `Vst3.Editor` | Drawing |
 | `UiInput`, `UiPointerEvent`, `UiWheelEvent`, `UiKeyEvent` | `Vst3.Editor` | Input |
 | `UiKey`, `UiMouseButton`, `UiModifiers`, `UiPointerAction` | `Vst3.Editor` | Input enums |
 | `AudioProcessor`, `ProcessContext` | `Vst3.Plugin` | Lower-level DSP base class |
@@ -356,19 +357,62 @@ static GainPlugin()
 
 Valid only inside `OnRender`; coordinates and sizes are logical (device-independent) units. The canvas already carries the DPI/zoom transform, so values are passed through untouched.
 
+Shapes take either a solid `UiColor` or a `UiGradient`. Clips, layers and transforms share one save stack; the renderer restores it to the frame's starting count after `OnRender`.
+
 | Method | Signature |
 | --- | --- |
 | `Width` / `Height` | `float`, logical units |
 | `Scale` | `float`; physical pixels per logical unit |
-| `Rect` | `Rect(x, y, width, height, UiColor)` |
-| `RoundRect` | `RoundRect(x, y, width, height, radius, UiColor)` |
-| `RectOutline` | `RectOutline(x, y, width, height, UiColor, thickness = 1, radius = 0)` |
-| `Circle` | `Circle(centerX, centerY, radius, UiColor, filled = true)` |
+| `Native` | `SKCanvas`; escape hatch for effects the wrapper does not cover (colour matrices, text blobs, tiled textures) |
+| `Rect` | `Rect(x, y, width, height, UiColor)` or `(…, UiGradient)` |
+| `RoundRect` | `RoundRect(x, y, width, height, radius, UiColor)` or `(…, UiGradient)` |
+| `RectOutline` | `RectOutline(x, y, width, height, UiColor, thickness = 1, radius = 0)` or `(…, UiGradient, …)` |
+| `Circle` | `Circle(centerX, centerY, radius, UiColor, filled = true)` or `(…, UiGradient)` |
 | `Line` | `Line(x1, y1, x2, y2, UiColor, thickness = 1)` |
-| `Shadow` | `Shadow(x, y, width, height, radius, offsetX, offsetY, sigma, UiColor)`; draws only the shadow, so call it before the shape; `sigma` is the Gaussian sigma, roughly half the visual blur |
+| `Arc` | `Arc(centerX, centerY, radius, startDegrees, sweepDegrees, UiColor, thickness = 1, roundCaps = false)`; degrees run clockwise from +x, so `-225, 270` is a dial from lower-left to lower-right |
+| `Path` | `Path(Action<SKPath> build, UiColor)` or `(…, UiGradient)`; fills a procedural path |
+| `PathOutline` | `PathOutline(Action<SKPath> build, UiColor, thickness = 1, roundCaps = false)` |
+| `Image` | `Image(SKImage, x, y, width, height, opacity = 1, cornerRadius = 0)` |
+| `Shadow` | `Shadow(x, y, width, height, radius, offsetX, offsetY, sigma, UiColor)` or `Shadow(Action<SKPath> build, …)`; draws only the shadow, so call it before the shape; `sigma` is the Gaussian sigma, roughly half the visual blur |
 | `Text` | `Text(x, y, string, UiColor, size = 0)`; `y` is the top of the text box, not the baseline |
 | `MeasureText` | `Vector2 MeasureText(string, size = 0)`; returns width and the face's line height |
-| `PushClip` / `PopClip` | `PushClip(x, y, width, height)` / `PopClip()`; nests |
+| `PushClip` / `PopClip` | `PushClip(x, y, width, height)` or `PushClip(Action<SKPath>, antialias = true)`, then `PopClip()`; nests |
+| `PushLayer` / `PopLayer` | `PushLayer(opacity = 1, blurSigma = 0)`, then `PopLayer()`; everything in between is composited as one group, so overlap does not double up, and an optional Gaussian blur is applied to the finished group |
+| `PushBlur` | `PushBlur(sigma)`; shorthand for a blur-only layer, equivalent to `PushLayer(1, sigma)` |
+| `Save` / `Restore` | Saves and restores the whole state, transforms included |
+| `Translate` / `Rotate` / `ScaleBy` | `Translate(dx, dy)`, `Rotate(degrees)`, `Rotate(degrees, centerX, centerY)`, `ScaleBy(factor)` / `ScaleBy(scaleX, scaleY)`; applied on top of the DPI transform |
+
+`Path`, `PathOutline`, `PushClip(Action<SKPath>)` and both `Shadow` overloads hand you a recycled `SKPath`: build the geometry, the canvas draws or clips with it, and the same buffer is reset for the next call. Do not keep the reference; copy into your own `SKPath` if you need to. `SKPath` and `SKImage` come from SkiaSharp, which the editor assembly references and which flows transitively to your plugin project.
+
+`UiColor` also offers `WithAlpha(byte)`, `Fade(float)` and `Lerp(UiColor, float)` for derived shades.
+
+`blurSigma` draws the group into an offscreen surface, blurs it with a Gaussian of that radius, then composites the result. The default, 0, composites without filtering.
+
+```csharp
+ui.PushLayer(0.32f, 10.0f);   // opacity 0.32, Gaussian sigma 10
+ui.Circle(cx, cy, radius + 8, new UiColor(0, 190, 255, 220));
+ui.PopLayer();
+```
+
+### UiGradient
+
+Two-stop gradient in logical units. Compared by value; identical gradients share one cached shader per renderer.
+
+| Factory | Signature |
+| --- | --- |
+| `Linear` | `Linear(x0, y0, x1, y1, from, to, tile = Clamp)`; the gradient runs along the line |
+| `Vertical` | `Vertical(x, y, width, height, top, bottom)`; shorthand for a top-to-bottom `Linear` |
+| `Horizontal` | `Horizontal(x, y, width, height, left, right)`; shorthand for a left-to-right `Linear` |
+| `Radial` | `Radial(centerX, centerY, radius, inner, outer, tile = Clamp)` |
+| `Sweep` | `Sweep(centerX, centerY, from, to)`; sweeps around the centre, no repeat |
+
+```csharp
+ui.RoundRect(x, y, w, h, 10.0f, UiGradient.Vertical(x, y, w, h, new UiColor(42, 42, 50), new UiColor(24, 24, 30)));
+ui.Circle(cx, cy, 54.0f, UiGradient.Radial(cx - 18, cy - 20, 68, new UiColor(78, 78, 92), new UiColor(20, 20, 26)));
+```
+
+Gradient coordinates are logical and are transformed with the rest of the drawing. The shader cache holds 64 entries; it is cleared when full.
+
 
 ### Input
 
