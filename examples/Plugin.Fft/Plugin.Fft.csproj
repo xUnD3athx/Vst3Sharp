@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Library</OutputType>
+    <AssemblyName>Plugin.Fft</AssemblyName>
+    <RootNamespace>Plugin.Fft</RootNamespace>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <StripSymbols>false</StripSymbols>
+    <IsVst3Plugin>true</IsVst3Plugin>
+    <Vst3BundleName>SpectralFilter</Vst3BundleName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Vst3.Plugin\Vst3.Plugin.csproj" />
+    <ProjectReference Include="..\..\src\Vst3.Editor.ImGui\Vst3.Editor.ImGui.csproj" />
+    <ProjectReference Include="..\..\src\Vst3.Plugin.Generator\Vst3.Plugin.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>

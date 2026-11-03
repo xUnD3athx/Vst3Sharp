@@ -8,6 +8,7 @@
   <Folder Name="/examples/">
     <Project Path="examples/Host.Manual/Host.Manual.csproj" />
     <Project Path="examples/Plugin.Gain/Plugin.Gain.csproj" />
+    <Project Path="examples/Plugin.Fft/Plugin.Fft.csproj" />
     <Project Path="examples/Plugin.SineSynth/Plugin.SineSynth.csproj" />
   </Folder>
 </Solution>
