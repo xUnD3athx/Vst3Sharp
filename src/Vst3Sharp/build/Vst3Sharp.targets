@@ -1,0 +1,88 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!--
+    Vst3Sharp 打包构建逻辑。
+
+    1) 按目标平台推导 VST3 bundle 的内部布局：
+         Windows: Contents/x86_64-win/<Name>.vst3   （扩展名为 .vst3 的 DLL）
+         Linux:   Contents/x86_64-linux/<Name>.so
+       两者由 Steinberg 的 bundle 规范约定，宿主导入时按架构子目录查找。
+    2) 把包内的编辑器字体挂到输出目录与 publish 目录的 Fonts/ 下。
+    3) publish 之后组装 <PublishDir><Name>.vst3 bundle。
+  -->
+  <PropertyGroup>
+    <_Vst3SharpIsLinux Condition="$(RuntimeIdentifier.StartsWith('linux'))">true</_Vst3SharpIsLinux>
+    <_Vst3SharpIsLinux Condition="'$(RuntimeIdentifier)' == '' AND $([MSBuild]::IsOSPlatform('Linux'))">true</_Vst3SharpIsLinux>
+    <_Vst3SharpIsWindows Condition="'$(_Vst3SharpIsLinux)' != 'true'">true</_Vst3SharpIsWindows>
+
+    <_Vst3SharpArch Condition="'$(_Vst3SharpIsLinux)' == 'true'">x86_64-linux</_Vst3SharpArch>
+    <_Vst3SharpArch Condition="'$(_Vst3SharpIsWindows)' == 'true'">x86_64-win</_Vst3SharpArch>
+
+    <_Vst3SharpNativeExt Condition="'$(_Vst3SharpIsLinux)' == 'true'">.so</_Vst3SharpNativeExt>
+    <_Vst3SharpNativeExt Condition="'$(_Vst3SharpIsWindows)' == 'true'">.dll</_Vst3SharpNativeExt>
+
+    <!-- bundle 内模块文件的扩展名：Windows 为 .vst3（本质是 DLL），Linux 保持 .so -->
+    <_Vst3SharpModuleExt Condition="'$(_Vst3SharpIsLinux)' == 'true'">.so</_Vst3SharpModuleExt>
+    <_Vst3SharpModuleExt Condition="'$(_Vst3SharpIsWindows)' == 'true'">.vst3</_Vst3SharpModuleExt>
+
+    <Vst3BundleName Condition="'$(Vst3BundleName)' == '' AND '$(IsVst3Plugin)' == 'true'">$(AssemblyName)</Vst3BundleName>
+  </PropertyGroup>
+
+  <!--
+    build/ 与 buildTransitive/ 各放一份本文件；若两者都被导入，用一次性标记避免字体项重复。
+  -->
+  <PropertyGroup Condition="'$(Vst3SharpFontsIncluded)' != 'true'">
+    <Vst3SharpFontsIncludedFirstTime>true</Vst3SharpFontsIncludedFirstTime>
+    <Vst3SharpFontsIncluded>true</Vst3SharpFontsIncluded>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(Vst3SharpFontsIncludedFirstTime)' == 'true'">
+    <Content Include="$(MSBuildThisFileDirectory)Fonts\*.ttf"
+             Link="Fonts\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             Visible="false" />
+    <Content Include="$(MSBuildThisFileDirectory)Fonts\*.txt"
+             Link="Fonts\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             Visible="false" />
+  </ItemGroup>
+
+  <Target Name="CreateVst3Bundle" AfterTargets="Publish" Condition="'$(IsVst3Plugin)' == 'true'">
+    <PropertyGroup>
+      <BundleRoot>$(PublishDir)$(Vst3BundleName).vst3/Contents/$(_Vst3SharpArch)/</BundleRoot>
+      <BundleModule>$(BundleRoot)$(Vst3BundleName)$(_Vst3SharpModuleExt)</BundleModule>
+    </PropertyGroup>
+
+    <MakeDir Directories="$(BundleRoot)" />
+
+    <!-- 插件模块本体：Windows 下改名为 .vst3，Linux 下保持 .so -->
+    <Copy SourceFiles="$(PublishDir)$(AssemblyName)$(_Vst3SharpNativeExt)" DestinationFiles="$(BundleModule)" />
+
+    <!-- 调试符号：Windows 用 .pdb，Linux 用 .dbg（NativeAOT 用 objcopy 分离） -->
+    <ItemGroup>
+      <_Vst3SharpSymbols Include="$(PublishDir)$(AssemblyName).*" />
+      <_Vst3SharpSymbols Remove="@(_Vst3SharpSymbols)" Condition="'%(Extension)' != '.pdb' and '%(Extension)' != '.dbg'" />
+    </ItemGroup>
+
+    <Message Importance="high" Text="SYMDBG [@(_Vst3SharpSymbols->'%(Filename)%(Extension)', ' | ')]" />
+
+    <Copy SourceFiles="@(_Vst3SharpSymbols)" DestinationFolder="$(BundleRoot)" SkipUnchangedFiles="true" />
+
+    <ItemGroup>
+      <BundleNative Include="$(PublishDir)*$(_Vst3SharpNativeExt)" Exclude="$(BundleModule);$(PublishDir)$(AssemblyName)$(_Vst3SharpNativeExt)" />
+      <BundleFont Include="$(PublishDir)**/*.ttf;$(PublishDir)**/*.otf;$(PublishDir)**/*.ttc"
+                  Exclude="$(PublishDir)$(Vst3BundleName).vst3/**" />
+      <BundleFontNotice Include="$(PublishDir)Fonts/*" />
+    </ItemGroup>
+
+    <!-- 除模块本体以外的原生依赖：Windows 是 libSkiaSharp.dll，Linux 是 libSkiaSharp.so -->
+    <Copy SourceFiles="@(BundleNative)" DestinationFolder="$(BundleRoot)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(BundleFont)"
+          DestinationFiles="@(BundleFont->'$(BundleRoot)%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(BundleFontNotice)" DestinationFolder="$(BundleRoot)Fonts" SkipUnchangedFiles="true" />
+
+    <Message Importance="high" Text="VST3 bundle: $(BundleModule)" />
+  </Target>
+</Project>

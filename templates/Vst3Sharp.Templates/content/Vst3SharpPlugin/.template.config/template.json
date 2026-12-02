@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "UnD3ath",
+  "classifications": [ "VST3", "Audio", "Plugin" ],
+  "identity": "Vst3Sharp.Plugin.CSharp",
+  "name": "Vst3Sharp VST3 plugin",
+  "shortName": "vst3sharp",
+  "sourceName": "PluginTemplate",
+  "preferNameDirectory": true,
+  "tags": {
+    "language": "C#",
+    "type": "project"
+  },
+  "symbols": {
+    "instrument": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "false",
+      "description": "Create an instrument (single-voice sine synth) instead of an effect (gain)."
+    },
+    "vendor": {
+      "type": "parameter",
+      "datatype": "string",
+      "defaultValue": "MyCompany",
+      "replaces": "VendorName",
+      "description": "Vendor name written into the VST3 class info."
+    }
+  }
+}

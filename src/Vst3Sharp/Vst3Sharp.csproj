@@ -1,0 +1,89 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    打包项目：本身不含源码，只负责把 src 下的三个运行时程序集 + 源生成器 + 编辑器字体
+    聚合成单个 NuGet 包（examples 不参与打包）。
+
+    用法：
+      dotnet pack src/Vst3Sharp/Vst3Sharp.csproj -c Release -o artifacts/nupkg
+  -->
+  <PropertyGroup>
+    <PackageId>Vst3Sharp</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>UnD3ath</Authors>
+    <Description>Write VST3 audio plugins in C#. NativeAOT compiles them into native modules; no C++, no CMake, no vtable code.</Description>
+    <PackageTags>vst3;vst;audio;plugin;dsp;nativeaot;aot;interop</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/xUnD3athx/Vst3Sharp</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/xUnD3athx/Vst3Sharp.git</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReleaseNotes>Initial local package: interop, plugin authoring API, Skia editor, source generator and VST3 bundle targets.</PackageReleaseNotes>
+
+    <!--
+      本包没有自己的代码：IncludeBuildOutput 必须保持 true，否则 NuGet 会跳过 lib/ 收集
+      （连带跳过下面的 TargetsForTfmSpecificBuildOutput），占位程序集稍后从包内剔除。
+    -->
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+
+    <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);IncludeVst3SharpAssemblies</TargetsForTfmSpecificBuildOutput>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);IncludeVst3SharpAnalyzer</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+
+  <!--
+    SkiaSharp 及其原生资源必须作为显式依赖写进 nuspec，消费者才能在不同 RID 下 publish 出
+    libSkiaSharp。两个原生包都声明，交由消费者的 RuntimeIdentifier 决定实际取哪一份。
+  -->
+  <ItemGroup>
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="3.119.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Vst3.Interop\Vst3.Interop.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\Vst3.Plugin\Vst3.Plugin.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\Vst3.Editor\Vst3.Editor.csproj" PrivateAssets="all" />
+    <ProjectReference Include="..\Vst3.Plugin.Generator\Vst3.Plugin.Generator.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- 打包内容：README、编辑器字体、bundle 构建逻辑 -->
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
+    <None Include="build\Vst3Sharp.targets" Pack="true" PackagePath="build\Vst3Sharp.targets" />
+    <None Include="build\Vst3Sharp.targets" Pack="true" PackagePath="buildTransitive\Vst3Sharp.targets" />
+    <None Include="..\Vst3.Editor\Fonts\*.ttf" Pack="true" PackagePath="build\Fonts\" />
+    <None Include="..\Vst3.Editor\Fonts\*.txt" Pack="true" PackagePath="build\Fonts\" />
+    <None Include="..\Vst3.Editor\Fonts\*.ttf" Pack="true" PackagePath="buildTransitive\Fonts\" />
+    <None Include="..\Vst3.Editor\Fonts\*.txt" Pack="true" PackagePath="buildTransitive\Fonts\" />
+  </ItemGroup>
+
+  <!-- lib/{tfm}：运行时程序集 -->
+  <Target Name="IncludeVst3SharpAssemblies" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <BuildOutputInPackage Include="@(ReferenceCopyLocalPaths)"
+                            Condition="'%(Filename)' == 'Vst3.Interop' or '%(Filename)' == 'Vst3.Plugin' or '%(Filename)' == 'Vst3.Editor'" />
+    </ItemGroup>
+  </Target>
+
+  <!-- 剔除打包项目自身的空占位程序集（Vst3Sharp.dll），它不应该出现在 lib/ 里 -->
+  <Target Name="StripVst3SharpPlaceholder" AfterTargets="_WalkEachTargetPerFramework" BeforeTargets="_CalculateInputsOutputsForPack">
+    <ItemGroup>
+      <_Vst3SharpPlaceholder Include="@(_BuildOutputInPackage)" Condition="'%(_BuildOutputInPackage.Filename)' == 'Vst3Sharp'" />
+      <_BuildOutputInPackage Remove="@(_Vst3SharpPlaceholder)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- analyzers/dotnet/cs：源生成器，消费者引用本包即自动加载 -->
+  <Target Name="IncludeVst3SharpAnalyzer" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(Analyzer)"
+                              Condition="'%(Filename)' == 'Vst3.Plugin.Generator' and '%(Extension)' == '.dll'"
+                              PackagePath="analyzers/dotnet/cs" />
+    </ItemGroup>
+  </Target>
+</Project>

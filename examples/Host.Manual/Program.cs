@@ -19,15 +19,42 @@ if (args.Length >= 2 && args[0] == "double")
 if (args.Length >= 2 && args[0] == "latency")
     return LatencyTest.Run(args[1]);
 
-if (args.Length < 1)
+if (args.Length >= 2 && args[0] == "perf")
 {
+    int cpuPercent = 0;
+    int memoryMiB = 0;
+    bool singleCore = false;
+    int singleCoreValue = 0;
+    if (args.Length >= 3 && !int.TryParse(args[2], out cpuPercent))
+        return Usage("invalid CPU percent");
+    if (args.Length >= 4 && !int.TryParse(args[3], out memoryMiB))
+        return Usage("invalid memory limit");
+    if (args.Length >= 5 && (!int.TryParse(args[4], out singleCoreValue) || singleCoreValue is < 0 or > 1))
+        return Usage("single-core must be 0 or 1");
+    if (args.Length >= 5)
+        singleCore = singleCoreValue != 0;
+    if (cpuPercent is < 0 or > 100)
+        return Usage("CPU percent must be between 0 and 100");
+    if (memoryMiB is < 0 or > 8192 || (memoryMiB > 0 && memoryMiB < 128))
+        return Usage("memory limit must be 0 or between 128 and 8192 MiB");
+    return PerformanceTest.Run(args[1], cpuPercent, memoryMiB, singleCore);
+}
+
+static int Usage(string? error = null)
+{
+    if (error != null)
+        Console.Error.WriteLine($"error: {error}");
     Console.Error.WriteLine("usage: Host.Manual <path-to-plugin.vst3>");
     Console.Error.WriteLine("       Host.Manual synth <path-to-instrument.vst3>");
     Console.Error.WriteLine("       Host.Manual editor <path-to-plugin.vst3>");
     Console.Error.WriteLine("       Host.Manual double <path-to-plugin.vst3>");
     Console.Error.WriteLine("       Host.Manual latency <path-to-block-processing-plugin.vst3>");
+    Console.Error.WriteLine("       Host.Manual perf <plugin> [cpu-percent 0..100] [memory-mib 0..8192] [single-core 0|1]");
     return 1;
 }
+
+if (args.Length < 1)
+    return Usage();
 
 string path = Path.GetFullPath(args[0]);
 if (!File.Exists(path))

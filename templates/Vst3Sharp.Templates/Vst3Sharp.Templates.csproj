@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    dotnet 模板包：把 content/ 下的插件工程打成 nupkg，安装后可用 dotnet new vst3sharp。
+    打包：dotnet pack templates/Vst3Sharp.Templates -c Release -o artifacts/nupkg
+    安装：dotnet new install artifacts/nupkg/Vst3Sharp.Templates.0.1.0.nupkg
+  -->
+  <PropertyGroup>
+    <PackageType>Template</PackageType>
+    <PackageId>Vst3Sharp.Templates</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>UnD3ath</Authors>
+    <Title>Vst3Sharp plugin template</Title>
+    <Description>dotnet new template for Vst3Sharp VST3 effects and instruments.</Description>
+    <PackageTags>dotnet-new;templates;vst3;vst;audio;plugin</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/xUnD3athx/Vst3Sharp</PackageProjectUrl>
+    <TargetFramework>net10.0</TargetFramework>
+    <IncludeContentInPack>true</IncludeContentInPack>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <ContentTargetFolders>content</ContentTargetFolders>
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="**\*" />
+    <None Remove="**\*" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <Content Include="content\**\*" Exclude="content\**\bin\**;content\**\obj\**"
+             PackagePath="content\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

@@ -12,14 +12,19 @@
     <_Vst3Arch Condition="'$(_Vst3IsLinux)' == 'true'">x86_64-linux</_Vst3Arch>
     <_Vst3Arch Condition="'$(_Vst3IsWindows)' == 'true'">x86_64-win</_Vst3Arch>
 
+    <!-- NativeAOT 产物的扩展名 -->
     <_Vst3NativeExt Condition="'$(_Vst3IsLinux)' == 'true'">.so</_Vst3NativeExt>
     <_Vst3NativeExt Condition="'$(_Vst3IsWindows)' == 'true'">.dll</_Vst3NativeExt>
+
+    <!-- bundle 内模块文件的扩展名：Windows 为 .vst3（本质是 DLL），Linux 保持 .so -->
+    <_Vst3ModuleExt Condition="'$(_Vst3IsLinux)' == 'true'">.so</_Vst3ModuleExt>
+    <_Vst3ModuleExt Condition="'$(_Vst3IsWindows)' == 'true'">.vst3</_Vst3ModuleExt>
   </PropertyGroup>
 
   <Target Name="CreateVst3Bundle" AfterTargets="Publish" Condition="'$(IsVst3Plugin)' == 'true'">
     <PropertyGroup>
       <BundleRoot>$(PublishDir)$(Vst3BundleName).vst3/Contents/$(_Vst3Arch)/</BundleRoot>
-      <BundleModule>$(BundleRoot)$(Vst3BundleName)$(_Vst3NativeExt)</BundleModule>
+      <BundleModule>$(BundleRoot)$(Vst3BundleName)$(_Vst3ModuleExt)</BundleModule>
     </PropertyGroup>
 
     <MakeDir Directories="$(BundleRoot)" />
@@ -28,9 +33,14 @@
     <Copy SourceFiles="$(PublishDir)$(AssemblyName)$(_Vst3NativeExt)" DestinationFiles="$(BundleModule)" />
 
     <!-- 调试符号：Windows 用 .pdb，Linux 用 .dbg（NativeAOT 用 objcopy 分离） -->
-    <Copy SourceFiles="$(PublishDir)$(AssemblyName).pdb"
-          DestinationFiles="$(BundleRoot)$(Vst3BundleName).pdb"
-          Condition="Exists('$(PublishDir)$(AssemblyName).pdb')" />
+    <ItemGroup>
+      <_Vst3ModuleSymbols Include="$(PublishDir)$(AssemblyName).pdb"
+                          Condition="$([System.IO.File]::Exists('$(PublishDir)$(AssemblyName).pdb'))" />
+      <_Vst3ModuleSymbols Include="$(PublishDir)$(AssemblyName).dbg"
+                          Condition="$([System.IO.File]::Exists('$(PublishDir)$(AssemblyName).dbg'))" />
+    </ItemGroup>
+
+    <Copy SourceFiles="@(_Vst3ModuleSymbols)" DestinationFolder="$(BundleRoot)" SkipUnchangedFiles="true" />
 
     <ItemGroup>
       <BundleNative Include="$(PublishDir)*$(_Vst3NativeExt)" Exclude="$(BundleModule);$(PublishDir)$(AssemblyName)$(_Vst3NativeExt)" />
