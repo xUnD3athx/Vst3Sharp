@@ -10,6 +10,22 @@ Vst3Sharp让你能使用 C# 编写 VST3 插件。你可以使用 NativeAOT 直�
 
 Windows x64 · Linux x64 · .NET 10
 
+## 安装
+
+在插件项目中添加包引用：
+
+```bash
+dotnet add package Vst3Sharp --version 0.1.1
+```
+
+或者安装项目模板，直接生成插件工程：
+
+```bash
+dotnet new install Vst3Sharp.Templates
+dotnet new vst3sharp -n MyGain                 # 增益效果器
+dotnet new vst3sharp -n MySynth --instrument   # 单声部正弦合成器
+```
+
 ## 构建
 
 ```bash

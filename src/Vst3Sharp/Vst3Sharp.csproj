@@ -8,7 +8,7 @@
   -->
   <PropertyGroup>
     <PackageId>Vst3Sharp</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <Authors>UnD3ath</Authors>
     <Description>Write VST3 audio plugins in C#. NativeAOT compiles them into native modules; no C++, no CMake, no vtable code.</Description>
     <PackageTags>vst3;vst;audio;plugin;dsp;nativeaot;aot;interop</PackageTags>
@@ -17,7 +17,7 @@
     <PackageProjectUrl>https://github.com/xUnD3athx/Vst3Sharp</PackageProjectUrl>
     <RepositoryUrl>https://github.com/xUnD3athx/Vst3Sharp.git</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <PackageReleaseNotes>Initial local package: interop, plugin authoring API, Skia editor, source generator and VST3 bundle targets.</PackageReleaseNotes>
+    <PackageReleaseNotes>0.1.1: README rewritten for nuget.org installation; package metadata points at the public repository.</PackageReleaseNotes>
 
     <!--
       本包没有自己的代码：IncludeBuildOutput 必须保持 true，否则 NuGet 会跳过 lib/ 收集

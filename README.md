@@ -10,6 +10,22 @@ Both 32-bit float and 64-bit double process blocks are supported. 64-bit is opt-
 
 Windows x64 · Linux x64 · .NET 10
 
+## Install
+
+Add the package to a plugin project:
+
+```bash
+dotnet add package Vst3Sharp --version 0.1.1
+```
+
+Or install the project template and generate a plugin from it:
+
+```bash
+dotnet new install Vst3Sharp.Templates
+dotnet new vst3sharp -n MyGain                 # gain effect
+dotnet new vst3sharp -n MySynth --instrument   # single-voice sine synth
+```
+
 ## Build
 
 ```bash

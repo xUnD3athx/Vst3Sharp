@@ -1,29 +1,29 @@
-# Vst3Sharp 模板
+# Vst3Sharp Templates
 
-## 安装
+## Install
 
 ```powershell
 dotnet new install Vst3Sharp.Templates
 ```
 
-卸载：`dotnet new uninstall Vst3Sharp.Templates`
+Uninstall: `dotnet new uninstall Vst3Sharp.Templates`
 
-## 使用
+## Usage
 
 ```powershell
-dotnet new vst3sharp -n MyGain                      # 增益效果器
-dotnet new vst3sharp -n MySynth --instrument        # 单声部正弦合成器
-dotnet new vst3sharp -n MyGain --vendor "Acme"      # 指定厂商名
+dotnet new vst3sharp -n MyGain                      # gain effect
+dotnet new vst3sharp -n MySynth --instrument        # single-voice sine synth
+dotnet new vst3sharp -n MyGain --vendor "Acme"      # set the vendor name
 ```
 
-生成后：
+After generating the project:
 
 ```powershell
 dotnet publish MyGain -c Release -r win-x64
 ```
 
-产物在 `MyGain\bin\Release\net10.0\win-x64\publish\MyGain.vst3\Contents\x86_64-win\MyGain.vst3`。
+The output is at `MyGain\bin\Release\net10.0\win-x64\publish\MyGain.vst3\Contents\x86_64-win\MyGain.vst3`.
 
-## 依赖
+## Dependencies
 
-生成的工程引用 `Vst3Sharp 0.1.0`，会从 nuget.org 还原，无需额外配置。
+The generated project references `Vst3Sharp 0.1.0`, which is restored from nuget.org. No extra configuration is needed.

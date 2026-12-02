@@ -11,23 +11,16 @@ runtime, no C++, no CMake, no vtable code.
 
 ## Install
 
-The package is published from a local feed (folder on disk). Point NuGet at that folder, then add
-the package:
+```bash
+dotnet add package Vst3Sharp --version 0.1.1
+```
+
+Or add the reference to your project file:
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="Vst3Sharp" Version="0.1.0" />
+  <PackageReference Include="Vst3Sharp" Version="0.1.1" />
 </ItemGroup>
-```
-
-Keep `NuGet.config` next to the plugin project if the feed is a local folder:
-
-```xml
-<configuration>
-  <packageSources>
-    <add key="vst3sharp-local" value="D:\path\to\artifacts\nupkg" />
-  </packageSources>
-</configuration>
 ```
 
 ## Plugin project
@@ -46,7 +39,7 @@ The package only brings the API. A plugin project still needs the NativeAOT publ
     <Vst3BundleName>Gain</Vst3BundleName>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Vst3Sharp" Version="0.1.0" />
+    <PackageReference Include="Vst3Sharp" Version="0.1.1" />
   </ItemGroup>
 </Project>
 ```
